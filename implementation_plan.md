@@ -29,7 +29,7 @@ architecture documentation and a reproducible demo.
   --------------------- ------------------------------------
   Frontend              React, Tailwind CSS
   Backend               Python, FastAPI
-  LLM                   Groq API
+  LLM                   Adaption API (via centralized LLM service)
   Orchestration         LangChain
   Embeddings            Hugging Face Sentence Transformers
   Vector database       Qdrant
@@ -55,8 +55,14 @@ architecture documentation and a reproducible demo.
 6.  Enforce organization/project permissions before retrieved content is
     sent to the LLM.
 7.  Keep retrieval, database and LLM operations behind reusable service
-    interfaces.
-8.  Start with modular services and LangChain; add LangGraph or
+    interfaces. Centralize all LLM access in a single shared LLM service
+    configured with `ADAPTION_API_KEY` and `ADAPTION_MODEL` from
+    environment variables (never hardcoded); individual modules must not
+    introduce separate LLM providers or direct provider clients.
+8.  Keep the Adaption provider implementation modular behind the
+    centralized LLM service interface so it can be unit-tested and
+    mocked independently of downstream modules.
+9.  Start with modular services and LangChain; add LangGraph or
     multi-agent orchestration only if a demonstrated requirement
     justifies it.
 
@@ -70,9 +76,12 @@ contracts, schemas and module boundaries.
 **Phase 1: Project Foundation** - Establish the monorepo and backend
 structure. - Configure FastAPI and Swagger/OpenAPI. - Configure
 PostgreSQL and SQLAlchemy. - Define common models and schemas. - Set up
-environment-variable handling, logging and error handling. - Establish
-organization, project and document metadata structures. - Document API
-conventions and integration points.
+environment-variable handling (including `ADAPTION_API_KEY` and
+`ADAPTION_MODEL`), logging and error handling. - Establish the
+centralized, modular Adaption LLM service interface with LangChain
+support (no hardcoded API keys). - Establish organization, project and
+document metadata structures. - Document API conventions and integration
+points.
 
 **Phase 2: Knowledge Ingestion** - Implement PDF, DOCX and PPTX
 upload. - Extract text while preserving page/source information. - Clean
@@ -92,7 +101,9 @@ Forgotten Knowledge UI.
 
 ### Member 2 --- Basic RAG + Advanced Retrieval
 
-**Phase 3: Basic RAG** - Integrate Groq through LangChain. - Create
+**Phase 3: Basic RAG** - Integrate Adaption through LangChain using the
+centralized LLM service (reading `ADAPTION_API_KEY` and `ADAPTION_MODEL`
+from environment variables; do not introduce a separate LLM provider). - Create
 reusable prompt templates. - Implement semantic retrieval through the
 agreed retrieval interface. - Generate grounded answers from retrieved
 chunks. - Return citations including document name, page and chunk
@@ -107,8 +118,9 @@ Marginal Relevance (MMR). - Add deduplication and contextual
 compression. - Make retrieval parameters configurable and measurable.
 
 **Deliverables:** RAG/query APIs, reusable retrieval interface,
-Groq/LangChain integration, hybrid retrieval and reranking pipeline,
-prompt templates, citation formatter, tests and evaluation dataset.
+Adaption/LangChain integration via the centralized LLM service, hybrid
+retrieval and reranking pipeline, prompt templates, citation formatter,
+tests (including modular provider tests) and evaluation dataset.
 
 **Out of scope:** Document ingestion, duplicate memory extraction and
 frontend application.
@@ -245,6 +257,7 @@ project-echo/
 │   │   ├── database/
 │   │   ├── schemas/
 │   │   ├── security/
+│   │   ├── llm/             # Shared centralized Adaption LLM service
 │   │   ├── ingestion/       # Member 1
 │   │   ├── rag/             # Member 2
 │   │   ├── retrieval/       # Member 2
@@ -294,9 +307,10 @@ member-4-discovery-frontend
 ### Shared-file ownership
 
 Avoid independent edits to: - `backend/app/main.py` -
-`backend/app/config.py` - shared database configuration - common schemas
-and API contracts - dependency/lock files - Docker Compose and
-deployment configuration
+`backend/app/config.py` - `backend/app/llm/` (centralized Adaption LLM
+service) - shared database configuration - common schemas and API
+contracts - dependency/lock files (`backend/requirements.txt`) - Docker
+Compose and deployment configuration
 
 Member 1 should establish the initial scaffold and shared conventions.
 Later members should add routers and services through documented
@@ -335,8 +349,13 @@ remain responsible for correctness and understanding.
 -   Keep mock and real implementations behind the same interface.
 -   Preserve document, chunk, project and organization identifiers.
 -   Preserve source provenance and page references.
--   Never commit API keys, passwords or `.env` files.
--   Update `.env.example` when adding configuration.
+-   Never commit API keys, passwords or `.env` files, and never hardcode
+    `ADAPTION_API_KEY` or other credentials.
+-   Do not introduce separate LLM providers in individual modules; route
+    all LLM calls through the centralized Adaption LLM service.
+-   Update `backend/requirements.txt`, `.env.example` (including
+    `ADAPTION_API_KEY` and `ADAPTION_MODEL`), documentation and tests
+    when updating configuration or LLM provider dependencies.
 -   Add tests for new behavior and failure cases.
 -   Do not claim completion until tests have been run and results
     reported.
@@ -420,12 +439,17 @@ Display recommendations with original sources
   ----------------------------------- -----------------------------------
   Member 1                            File parsing, chunk boundaries,
                                       metadata preservation, embeddings,
-                                      Qdrant storage, duplicate handling
+                                      Qdrant storage, duplicate handling,
+                                      centralized Adaption LLM service
+                                      unit tests (config, env vars,
+                                      mocked provider calls)
 
   Member 2                            Retrieval relevance, hybrid
                                       ranking, reranking, answer
                                       grounding, citation correctness,
-                                      insufficient-evidence handling
+                                      insufficient-evidence handling,
+                                      LangChain + Adaption RAG
+                                      integration tests
 
   Member 3                            Extraction accuracy, schema
                                       validation, entity resolution,
