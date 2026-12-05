@@ -1,0 +1,32 @@
+[
+  {
+    "chunk_id": "chunk_001",
+    "document_id": "doc_001",
+    "organization_id": "org_001",
+    "project_id": "project_001",
+    "content": "The team decided to use PostgreSQL for the Echo platform.",
+    "page_number": 5,
+    "source_name": "architecture_review.pdf",
+    "knowledge_type": "technical_report"
+  },
+  {
+    "chunk_id": "chunk_002",
+    "document_id": "doc_002",
+    "organization_id": "org_001",
+    "project_id": "project_001",
+    "content": "The database migration issue was resolved by creating a staged migration in Python.",
+    "page_number": 8,
+    "source_name": "incident_report.docx",
+    "knowledge_type": "incident_report"
+  },
+  {
+    "chunk_id": "chunk_003",
+    "document_id": "doc_003",
+    "organization_id": "org_001",
+    "project_id": "project_001",
+    "content": "Lesson learned: follow-up owners must review migration rollback procedures before release.",
+    "page_number": 12,
+    "source_name": "retrospective.pdf",
+    "knowledge_type": "meeting_minutes"
+  }
+]
