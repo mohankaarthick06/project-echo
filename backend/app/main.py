@@ -1,3 +1,5 @@
+"""Unified FastAPI application entrypoint for Project Echo."""
+
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -6,7 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
-from app.api import router
+from app.api.documents import router as documents_router
+from app.api.rag import RAGServiceContainer, router as rag_router
 from app.api_v2 import router as v2_router
 from app.config import Settings
 from app.db import Base, make_sessions
@@ -28,20 +31,28 @@ from app.services.retrieval import HybridRetrievalService
 from app.services.text import TextChunker, TextCleaner
 from app.services.vectors import QdrantService
 
-
 logger = logging.getLogger(__name__)
 
 
-def _wire_app_state(app: FastAPI, settings: Settings, ingestion: IngestionService, bm25: BM25Service) -> None:
+def _wire_app_state(
+    app: FastAPI,
+    settings: Settings,
+    ingestion: IngestionService,
+    bm25: BM25Service,
+) -> None:
     sessions = ingestion.documents.sessions
     embeddings = ingestion.embeddings
     vectors = ingestion.vectors
     chunker = ingestion.chunker
 
-    llm = LLMService(settings)
+    qdrant_client = getattr(vectors, "client", None)
+    rag_container = RAGServiceContainer(settings=settings, qdrant_client=qdrant_client)
+    llm = LLMService(settings, centralized_service=rag_container.llm_service)
     audio = AudioTranscriptionService(settings)
     enterprise = EnterpriseIngestionService(sessions, chunker, embeddings, vectors, bm25)
-    retrieval = HybridRetrievalService(sessions, embeddings, vectors, bm25, hybrid_alpha=settings.hybrid_alpha)
+    retrieval = HybridRetrievalService(
+        sessions, embeddings, vectors, bm25, hybrid_alpha=settings.hybrid_alpha
+    )
     rag = RAGService(retrieval, llm)
     meetings = MeetingIntelligenceService(sessions, llm, enterprise)
     evaluator = EvaluationRunner(
@@ -58,6 +69,7 @@ def _wire_app_state(app: FastAPI, settings: Settings, ingestion: IngestionServic
     app.state.settings = settings
     app.state.ingestion = ingestion
     app.state.bm25 = bm25
+    app.state.rag_container = rag_container
     app.state.llm = llm
     app.state.audio = audio
     app.state.enterprise = enterprise
@@ -67,7 +79,12 @@ def _wire_app_state(app: FastAPI, settings: Settings, ingestion: IngestionServic
     app.state.evaluator = evaluator
 
 
-def create_app(settings: Settings | None = None, *, ingestion: IngestionService | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    ingestion: IngestionService | None = None,
+) -> FastAPI:
+    """Create and configure the unified Project Echo FastAPI application."""
     settings = settings or Settings()
 
     @asynccontextmanager
@@ -103,18 +120,30 @@ def create_app(settings: Settings | None = None, *, ingestion: IngestionService 
             try:
                 yield
             finally:
-                vectors.client.close()
+                if hasattr(vectors, "client"):
+                    vectors.client.close()
         finally:
             sessions.kw["bind"].dispose()
 
-    app = FastAPI(title="TRIVORA / Project Echo API", version="2.0.0", lifespan=lifespan)
+    app = FastAPI(
+        title="TRIVORA / Project Echo API",
+        version=settings.APP_VERSION,
+        description=(
+            "Project Echo AI-Powered Organizational Memory System "
+            "(Ingestion, Adaption RAG & Advanced Retrieval)"
+        ),
+        lifespan=lifespan,
+    )
     app.add_middleware(
-        CORSMiddleware, allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"], allow_headers=["*"],
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
     )
     register_exception_handlers(app)
-    app.include_router(router)
+    app.include_router(documents_router)
     app.include_router(v2_router)
+    app.include_router(rag_router, prefix=settings.API_V1_PREFIX)
 
     @app.get("/health", tags=["health"])
     def live() -> ApiResponse[Health]:
@@ -129,7 +158,9 @@ def create_app(settings: Settings | None = None, *, ingestion: IngestionService 
             service.vectors.ping()
         except Exception as exc:
             logger.warning("Readiness dependency check failed (%s)", type(exc).__name__)
-            raise AppError(503, "not_ready", "The database schema or Qdrant is unavailable.") from exc
+            raise AppError(
+                503, "not_ready", "The database schema or Qdrant is unavailable."
+            ) from exc
         return ApiResponse(data=Health(status="ready"))
 
     return app

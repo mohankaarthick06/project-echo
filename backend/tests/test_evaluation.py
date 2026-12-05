@@ -20,6 +20,34 @@ def test_eval_metrics_unit():
 
 def test_eval_run_endpoint_enterprise_demo(client, tmp_path):
     # Point evaluator data/reports to isolated tmp_path for clean test
+    from types import SimpleNamespace
+    from app.config import Settings
+    from app.llm.adaption_client import AdaptionClientWrapper
+    from app.llm.service import LLMService as CentralizedLLMService
+
+    fake_sdk = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=lambda **_: SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content="Based on retrieved records [1]: November 14, 2026 cutover, 384-dim all-MiniLM-L6-v2, Qdrant 1.15, PgBouncer pooling."
+                            )
+                        )
+                    ]
+                )
+            )
+        )
+    )
+    adaption_settings = Settings(
+        _env_file=None,
+        ADAPTION_API_KEY="pt_test_mock",
+        ADAPTION_MODEL="adaption-mock",
+    )
+    wrapper = AdaptionClientWrapper(settings=adaption_settings, client_factory=lambda: fake_sdk)
+    client.app.state.llm._centralized = CentralizedLLMService(client=wrapper, settings=adaption_settings)
+
     evaluator = client.app.state.evaluator
     evaluator.data_dir = tmp_path / "subsets"
     evaluator.reports_dir = tmp_path / "reports"

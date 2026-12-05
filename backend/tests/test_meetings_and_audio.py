@@ -43,7 +43,35 @@ def test_meeting_analyze_and_rag_search(client):
     detail = client.get(f"/api/v1/meetings/{meeting['id']}", params=SCOPE).json()["data"]
     assert detail["title"] == "AMI Product Design Sync"
 
-    # Searchable via RAG
+    # Searchable via RAG (with centralized Adaption LLM mock)
+    from types import SimpleNamespace
+    from app.config import Settings
+    from app.llm.adaption_client import AdaptionClientWrapper
+    from app.llm.service import LLMService as CentralizedLLMService
+
+    fake_sdk = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=lambda **_: SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content="User Interface will deliver the LCD button layout mockup by Friday [1]."
+                            )
+                        )
+                    ]
+                )
+            )
+        )
+    )
+    adaption_settings = Settings(
+        _env_file=None,
+        ADAPTION_API_KEY="pt_test_mock",
+        ADAPTION_MODEL="adaption-mock",
+    )
+    wrapper = AdaptionClientWrapper(settings=adaption_settings, client_factory=lambda: fake_sdk)
+    client.app.state.llm._centralized = CentralizedLLMService(client=wrapper, settings=adaption_settings)
+
     ask = client.post("/api/v1/qa/ask", json={
         **SCOPE,
         "question": "Who will deliver the LCD button layout mockup by Friday?",

@@ -65,7 +65,44 @@ def test_enterprise_ingest_hybrid_search_ref_expansion_and_rag(client):
     ext_ids = {h["external_doc_id"] for h in hits}
     assert "dsid_email_001" in ext_ids or "dsid_slack_001" in ext_ids
 
-    # Grounded Q&A
+    # Missing Adaption credentials must return explicit 503 configuration error (no silent fallback)
+    unconfigured = client.post("/api/v1/qa/ask", json={
+        **SCOPE,
+        "question": "What is the cutover deadline for the Qdrant migration?",
+        "top_k": 5,
+    })
+    assert unconfigured.status_code == 503
+    assert unconfigured.json()["error"]["code"] == "llm_not_configured"
+
+    # Grounded Q&A with mocked Adaption LLM client
+    from types import SimpleNamespace
+    from app.config import Settings
+    from app.llm.adaption_client import AdaptionClientWrapper
+    from app.llm.service import LLMService as CentralizedLLMService
+
+    fake_sdk = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(
+                create=lambda **_: SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content="The Qdrant migration cutover deadline is November 14, 2026 [1]."
+                            )
+                        )
+                    ]
+                )
+            )
+        )
+    )
+    adaption_settings = Settings(
+        _env_file=None,
+        ADAPTION_API_KEY="pt_test_mock",
+        ADAPTION_MODEL="adaption-mock",
+    )
+    wrapper = AdaptionClientWrapper(settings=adaption_settings, client_factory=lambda: fake_sdk)
+    client.app.state.llm._centralized = CentralizedLLMService(client=wrapper, settings=adaption_settings)
+
     ask = client.post("/api/v1/qa/ask", json={
         **SCOPE,
         "question": "What is the cutover deadline for the Qdrant migration?",
@@ -74,6 +111,7 @@ def test_enterprise_ingest_hybrid_search_ref_expansion_and_rag(client):
     assert ask.status_code == 200
     ans = ask.json()["data"]
     assert not ans["abstained"]
+    assert ans["llm_provider"] == "adaption"
     assert len(ans["citations"]) >= 1
     assert "November" in ans["answer"]
 

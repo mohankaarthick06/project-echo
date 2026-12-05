@@ -44,8 +44,6 @@ class AudioTranscriptionService:
         req = self.settings.stt_provider
         if req != "auto":
             return req
-        if self.settings.groq_api_key and self.settings.groq_api_key.get_secret_value():
-            return "groq"
         for mod_name, label in (("faster_whisper", "faster_whisper"), ("whisper", "whisper")):
             try:
                 __import__(mod_name)
@@ -66,12 +64,6 @@ class AudioTranscriptionService:
             )
 
         duration = _wav_duration(audio_bytes) if ext == "wav" else None
-
-        if self.provider == "groq" and self.settings.groq_api_key:
-            try:
-                return self._transcribe_groq(filename, audio_bytes, duration)
-            except Exception as exc:
-                logger.warning("Groq Whisper transcription failed (%s); falling back.", exc)
 
         if self.provider == "faster_whisper":
             try:
@@ -106,54 +98,6 @@ class AudioTranscriptionService:
             )
         ]
         return AudioTranscriptionResult(segments=segments, duration_seconds=duration, provider="local-metadata")
-
-    def _transcribe_groq(self, filename: str, audio_bytes: bytes, duration: float | None) -> AudioTranscriptionResult:
-        from groq import Groq
-
-        client = Groq(api_key=self.settings.groq_api_key.get_secret_value(), timeout=120.0)
-        resp = client.audio.transcriptions.create(
-            file=(filename, audio_bytes),
-            model="whisper-large-v3-turbo",
-            response_format="verbose_json",
-        )
-        raw_segments = getattr(resp, "segments", None) or []
-        resp_duration = getattr(resp, "duration", None) or duration
-        segments: list[TranscriptSegment] = []
-        if raw_segments:
-            prev_end = 0.0
-            speaker_idx = 0
-            for idx, seg in enumerate(raw_segments):
-                start = float(seg.get("start", 0.0) if isinstance(seg, dict) else getattr(seg, "start", 0.0))
-                end = float(seg.get("end", start) if isinstance(seg, dict) else getattr(seg, "end", start))
-                text = str(seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")).strip()
-                if not text:
-                    continue
-                # Switch speaker label on noticeable pause (> 1.2s) as lightweight diarization heuristic
-                if idx > 0 and (start - prev_end) > 1.2:
-                    speaker_idx = (speaker_idx + 1) % 4
-                prev_end = end
-                segments.append(TranscriptSegment(
-                    turn_index=len(segments),
-                    speaker=f"Speaker {chr(65 + speaker_idx)}",
-                    start_time=round(start, 2),
-                    end_time=round(end, 2),
-                    text=text,
-                ))
-        else:
-            full_text = (getattr(resp, "text", "") or "").strip()
-            if full_text:
-                segments.append(TranscriptSegment(
-                    turn_index=0,
-                    speaker="Speaker A",
-                    start_time=0.0,
-                    end_time=resp_duration,
-                    text=full_text,
-                ))
-        return AudioTranscriptionResult(
-            segments=segments,
-            duration_seconds=round(float(resp_duration), 2) if resp_duration else None,
-            provider="groq-whisper",
-        )
 
     def _transcribe_faster_whisper(self, ext: str, audio_bytes: bytes, duration: float | None) -> AudioTranscriptionResult:
         from faster_whisper import WhisperModel

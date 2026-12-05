@@ -1,3 +1,5 @@
+"""Grounded organizational Q&A service using Adaption LLM and hybrid retrieval."""
+
 import re
 import time
 
@@ -37,66 +39,38 @@ def _detect_conflicts(chunks: list[RetrievedChunkOut]) -> tuple[bool, list[str]]
     if len(chunks) < 2:
         return False, []
     notes: list[str] = []
-    # Look for differing monetary/percentage/date figures across distinct documents
     doc_values: list[tuple[str, set[str]]] = []
     for item in chunks[:5]:
-        nums = set(re.findall(r"(?:\$\d[\d,.]*[kmb]?|\d+(?:\.\d+)?%|\b20\d{2}-\d{2}-\d{2}\b)", item.chunk.content.lower()))
+        nums = set(
+            re.findall(
+                r"(?:\$\d[\d,.]*[kmb]?|\d+(?:\.\d+)?%|\b20\d{2}-\d{2}-\d{2}\b)",
+                item.chunk.content.lower(),
+            )
+        )
         if nums:
             label = item.title or item.chunk.source_name
             doc_values.append((label, nums))
     if len(doc_values) >= 2:
         all_nums = [v for _, s in doc_values for v in s]
-        if len(set(all_nums)) >= 2 and any(doc_values[0][1] != vals for _, vals in doc_values[1:]):
-            # Check for contradiction keywords
+        if len(set(all_nums)) >= 2 and any(
+            doc_values[0][1] != vals for _, vals in doc_values[1:]
+        ):
             joined = " ".join(c.chunk.content.lower() for c in chunks[:5])
-            if any(marker in joined for marker in ("updated", "instead", "changed", "however", "deprecated", "replaced", "cancelled", "postponed", "disagree")):
+            if any(
+                marker in joined
+                for marker in (
+                    "updated", "instead", "changed", "however",
+                    "deprecated", "replaced", "cancelled", "postponed", "disagree",
+                )
+            ):
                 notes.append(
                     f"Multiple values or updates detected across sources ({doc_values[0][0]} vs {doc_values[1][0]})."
                 )
     return bool(notes), notes
 
 
-def _local_extractive_answer(question: str, chunks: list[RetrievedChunkOut],
-                             conflicts: bool, conflict_notes: list[str]) -> str:
-    q_terms = set(tokenize(question))
-    scored_sentences: list[tuple[float, int, str]] = []
-    seen_sentences: set[str] = set()
-
-    for idx, item in enumerate(chunks[:6], start=1):
-        # Strip metadata header lines for cleaner reading when body sentences exist
-        body = item.chunk.content
-        sentences = re.split(r"(?<=[.!?])\s+|\n+", body)
-        for sent in sentences:
-            s = sent.strip()
-            if len(s) < 20:
-                continue
-            if s.startswith(("Title:", "Source Type:", "References:")):
-                continue
-            norm = s.lower()
-            if norm in seen_sentences:
-                continue
-            seen_sentences.add(norm)
-            s_terms = set(tokenize(s))
-            overlap = len(q_terms & s_terms) / max(len(q_terms), 1)
-            rank_bonus = 1.0 / (idx + 1)
-            score = overlap * 2.0 + rank_bonus
-            scored_sentences.append((score, idx, s))
-
-    scored_sentences.sort(key=lambda x: x[0], reverse=True)
-    selected = scored_sentences[:5]
-    if not selected:
-        top = chunks[0]
-        return f"Based on {top.title or top.chunk.source_name} [1]: {top.chunk.content[:400]}"
-
-    parts = [f"{sent} [{idx}]" for _, idx, sent in selected]
-    answer = " ".join(parts)
-    if conflicts and conflict_notes:
-        answer += f"\n\nNote on potential conflicting updates: {' '.join(conflict_notes)}"
-    return answer
-
-
 class RAGService:
-    """Grounded organizational Q&A service with citations, conflict surfacing, and abstention."""
+    """Grounded organizational Q&A service powered by centralized Adaption LLM."""
 
     def __init__(self, retrieval: HybridRetrievalService, llm: LLMService):
         self.retrieval = retrieval
@@ -175,15 +149,9 @@ class RAGService:
             f"Question: {req.question}\n\n"
             f"Retrieved Evidence:\n" + "\n\n---\n\n".join(context_blocks)
         )
-        llm_answer = self.llm.generate_text(_SYSTEM_PROMPT, user_prompt, temperature=0.1, max_tokens=900)
-        provider_used = self.llm.provider if llm_answer else "local"
-
-        if not llm_answer:
-            answer = _local_extractive_answer(req.question, chunks, conflicts, conflict_notes)
-            abstained = False
-        else:
-            answer = llm_answer
-            abstained = "insufficient information" in answer.lower() and len(answer) < 220
+        # Strictly requires Adaption configuration; raises AppError(503) if unset
+        answer = self.llm.generate_text(_SYSTEM_PROMPT, user_prompt, temperature=0.1, max_tokens=900)
+        abstained = "insufficient information" in answer.lower() and len(answer) < 220
 
         confidence = min(1.0, round(0.45 * max(top_dense, 0.0) + 0.55 * min(term_overlap * 1.4, 1.0), 3))
         return AskResponse(
@@ -195,6 +163,6 @@ class RAGService:
             conflict_notes=conflict_notes,
             citations=citations,
             retrieved_chunks=chunks,
-            llm_provider=provider_used,
+            llm_provider=self.llm.provider,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
         )

@@ -174,13 +174,19 @@ class MeetingIntelligenceService:
             for seg in segments
         ]
         prompt_transcript = "\n".join(transcript_lines[:160])
-        parsed = self.llm.generate_json(
-            _MEETING_SYSTEM_PROMPT,
-            f"Meeting Title: {req.title}\n\nTranscript:\n{prompt_transcript}",
-        )
-        llm_used = self.llm.provider if parsed else "local"
+        if self.llm.is_remote:
+            parsed = self.llm.generate_json(
+                _MEETING_SYSTEM_PROMPT,
+                f"Meeting Title: {req.title}\n\nTranscript:\n{prompt_transcript}",
+            )
+            llm_used = self.llm.provider
+        else:
+            parsed = None
+            llm_used = "deterministic_heuristic"
         if not parsed:
             parsed = _heuristic_intelligence(segments)
+            if not self.llm.is_remote:
+                llm_used = "deterministic_heuristic"
 
         summary = str(parsed.get("summary") or "").strip()
         topics = [TopicSegment.model_validate(t) for t in (parsed.get("topics") or []) if isinstance(t, dict) and t.get("topic")]
