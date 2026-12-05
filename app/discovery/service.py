@@ -70,23 +70,34 @@ class DiscoveryService:
             isinstance(retrieval, FixtureRetrieval) or isinstance(authorization, FixtureAuthorization)
         ):
             raise DiscoveryUnavailable("Discovery real mode cannot use fixture retrieval or authorization.")
+        self.mode = mode
         self.retrieval = retrieval
         self.authorization = authorization
         self.understanding = understanding
         self.explanation = explanation
         self.ranking = ranking
 
-    def discover(self, issue: CurrentIssue, access: AccessContext) -> DiscoveryResult:
+    def authorized_scopes(self, scope: Scope, access: AccessContext) -> frozenset[Scope]:
+        """Resolve fresh grants for the trusted caller and enforce organization isolation."""
+        if not isinstance(access, AccessContext):
+            raise DiscoveryAccessDenied("Discovery requires trusted caller context.")
+        try:
+            access = AccessContext.model_validate(access)
+        except ValidationError as exc:
+            raise DiscoveryAccessDenied("Discovery requires trusted caller context.") from exc
         grants = _call_provider("authorization", self.authorization.allowed_scopes, access)
         if not isinstance(grants, frozenset) or not all(isinstance(scope, Scope) for scope in grants):
             raise DiscoveryUnavailable("Discovery authorization provider returned invalid scopes.")
         try:
-            grants = frozenset(Scope.model_validate(scope) for scope in grants)
+            grants = frozenset(Scope.model_validate(grant) for grant in grants)
         except ValidationError as exc:
             raise DiscoveryUnavailable("Discovery authorization provider returned invalid scopes.") from exc
-        if issue.scope not in grants:
+        if scope not in grants:
             raise DiscoveryAccessDenied("Discovery access denied for the requested scope.")
-        allowed_scopes = frozenset(scope for scope in grants if scope.organization_id == issue.scope.organization_id)
+        return frozenset(grant for grant in grants if grant.organization_id == scope.organization_id)
+
+    def discover(self, issue: CurrentIssue, access: AccessContext) -> DiscoveryResult:
+        allowed_scopes = self.authorized_scopes(issue.scope, access)
         terms = _call_provider("issue understanding", self.understanding.understand, issue)
         if not isinstance(terms, frozenset) or not all(isinstance(term, str) and term.strip() for term in terms):
             raise DiscoveryUnavailable("Discovery issue understanding provider returned invalid terms.")

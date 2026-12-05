@@ -1,4 +1,4 @@
-"""Run with python -m app.discovery.evaluation [--repeats N]."""
+"""Run with python -m app.discovery.evaluation [--repeats N] [--holdout]."""
 
 import argparse
 import json
@@ -7,6 +7,7 @@ from statistics import mean, median
 from time import perf_counter_ns
 
 from .evaluation_cases import CASES, Case, Record
+from .holdout_cases import CASES as HOLDOUT_CASES
 from .providers import EvidenceExplanation, FixtureAuthorization, FixtureRetrieval, KeywordIssueUnderstanding
 from .schemas import AccessContext, CurrentIssue, DiscoveryResult, HistoricalCandidate, Scope, SourceCitation
 from .service import DiscoveryService
@@ -131,7 +132,9 @@ def _score_case(case: Case, result: DiscoveryResult, explained: list[HistoricalC
     }
 
 
-def run_evaluation(cases: tuple[Case, ...] = CASES, *, repeats: int = 10) -> dict:
+def run_evaluation(
+    cases: tuple[Case, ...] = CASES, *, repeats: int = 10, dataset_label: str = "Manually labeled synthetic discovery fixtures",
+) -> dict:
     if repeats < 1 or not cases:
         raise ValueError("Evaluation requires at least one case and one repeat.")
     results = []
@@ -160,7 +163,7 @@ def run_evaluation(cases: tuple[Case, ...] = CASES, *, repeats: int = 10) -> dic
     count = sum(row["citations_returned"] for row in results)
     returned_at_3 = sum(row["returned_at_3"] for row in results)
     return {
-        "dataset": "Manually labeled synthetic discovery fixtures",
+        "dataset": dataset_label,
         "cases": len(results),
         "answerable_cases": len(positives),
         "no_match_cases": len(negatives),
@@ -193,10 +196,15 @@ def run_evaluation(cases: tuple[Case, ...] = CASES, *, repeats: int = 10) -> dic
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=10, help="Discover calls per scenario for latency sampling.")
+    parser.add_argument("--holdout", action="store_true", help="Run the separate synthetic paraphrase cases.")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
-    print(json.dumps(run_evaluation(repeats=args.repeats), indent=2))
+    if args.holdout:
+        report = run_evaluation(HOLDOUT_CASES, repeats=args.repeats, dataset_label="Synthetic paraphrase holdout")
+    else:
+        report = run_evaluation(repeats=args.repeats)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

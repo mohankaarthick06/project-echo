@@ -23,7 +23,7 @@ class Scope(BaseModel):
 class AccessContext(BaseModel):
     """Caller identity established by a trusted entry point, separate from issue input."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
 
     principal_id: SourceIdentifier
 
