@@ -33,6 +33,7 @@ with st.sidebar:
         health = api_get("/health/ready")
         st.success(f"Backend: {health.get('status', 'ready')}")
     except Exception as exc:
+   
         st.error(f"Backend unreachable at {API_BASE}: {exc}")
         st.info("Start API from `backend/` with: `python -m uvicorn app.main:app --reload`")
 

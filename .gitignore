@@ -16,6 +16,7 @@ env/
 
 # Node / Frontend
 node_modules/
+frontend/dist/
 
 # Testing & caches
 .pytest_cache/
