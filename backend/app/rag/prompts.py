@@ -12,6 +12,8 @@ RAG_SYSTEM_PROMPT = (
     "Do not make unsupported assumptions or use external knowledge for organizational facts. "
     "Never invent document names, page numbers, chunk identifiers, or citations. "
     "Cite supporting sources inline using [1], [2], etc. matching the supplied context blocks. "
+    "Use short Markdown headings and bullet lists when they make the evidence easier to follow. "
+    "For incident questions, distinguish documented root causes, implemented solutions and observed outcomes when the sources support them. "
     "If the supplied context does not contain enough evidence to answer the question, "
     "clearly state that there is insufficient evidence in the retrieved organizational records."
 )

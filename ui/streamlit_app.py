@@ -276,3 +276,15 @@ with tab_eval:
         st.dataframe(rows, use_container_width=True)
         with st.expander("Sample Predictions"):
             st.json(report.get("sample_predictions", []))
+
+    st.divider()
+    st.markdown("#### Adaption AI — Adaptive Data & Q&A Augmentation")
+    try:
+        ad_status = api_get("/api/v1/adaption/status")
+        st.caption(f"Adaption AI Configured: **{ad_status['configured']}** | Model: `{ad_status['default_model']}`")
+        if ad_status["configured"] and st.button("Generate Grounded Eval Q&A via Adaption AI"):
+            with st.spinner("Generating synthetic evaluation Q&A from indexed chunks..."):
+                gen = api_post("/api/v1/adaption/augment-qa", params={"organization_id": org_id, "project_id": project_id, "count": 5})
+                st.json(gen)
+    except Exception as exc:
+        st.caption(f"Adaption AI status unavailable: {exc}")

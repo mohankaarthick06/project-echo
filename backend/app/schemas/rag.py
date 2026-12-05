@@ -1,8 +1,10 @@
 """Pydantic request and response schemas for RAG and conversation endpoints."""
 
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
+
+DocumentId = Annotated[str, Field(min_length=1, max_length=128)]
 
 
 class Citation(BaseModel):
@@ -26,6 +28,7 @@ class RAGQueryRequest(BaseModel):
     conversation_id: str | None = None
     top_k: int | None = Field(default=None, ge=1, le=50)
     knowledge_types: list[str] | None = None
+    document_ids: list[DocumentId] = Field(default_factory=list, max_length=10)
     enable_query_rewriting: bool | None = None
     enable_query_expansion: bool | None = None
     enable_reranking: bool | None = None
@@ -59,6 +62,7 @@ class ConversationTurn(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     citations: list[Citation] = Field(default_factory=list)
+    document_ids: list[DocumentId] = Field(default_factory=list)
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 

@@ -77,6 +77,7 @@ class HybridRetriever:
         top_k: int = 15,
         knowledge_types: list[str] | None = None,
         extra_queries: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Run dense + sparse retrieval across primary and optional expanded queries, then fuse."""
         queries = [query]
@@ -88,6 +89,7 @@ class HybridRetriever:
 
         ranked_lists: list[list[RetrievedChunk]] = []
         per_retriever_k = max(top_k, 10)
+        document_filter = {"document_ids": document_ids} if document_ids else {}
         for q in queries:
             dense_hits = self._semantic.retrieve(
                 query=q,
@@ -95,6 +97,7 @@ class HybridRetriever:
                 project_id=project_id,
                 top_k=per_retriever_k,
                 knowledge_types=knowledge_types,
+                **document_filter,
             )
             if dense_hits:
                 ranked_lists.append(dense_hits)
@@ -105,6 +108,7 @@ class HybridRetriever:
                 project_id=project_id,
                 top_k=per_retriever_k,
                 knowledge_types=knowledge_types,
+                **document_filter,
             )
             if sparse_hits:
                 ranked_lists.append(sparse_hits)

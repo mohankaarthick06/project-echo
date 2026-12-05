@@ -20,7 +20,7 @@ export async function listDocuments({ organizationId, projectId, limit = 50, off
  * Upload a PDF, DOCX, or PPTX file with multipart FormData and progress callback.
  */
 export async function uploadDocument(
-  { file, organizationId, projectId, knowledgeType = "general" },
+  { file, organizationId, projectId, principalId, knowledgeType = "general" },
   onUploadProgress
 ) {
   const formData = new FormData();
@@ -30,7 +30,10 @@ export async function uploadDocument(
   formData.append("knowledge_type", knowledgeType);
 
   const res = await apiClient.post("/api/v1/documents/upload", formData, {
-    headers: { "Content-Type": "multipart/form-data" },
+    headers: {
+      "Content-Type": "multipart/form-data",
+      ...(principalId ? { "X-Principal-ID": principalId } : {}),
+    },
     onUploadProgress,
   });
   return res.data?.data;

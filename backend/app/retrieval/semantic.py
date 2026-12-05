@@ -23,6 +23,7 @@ def build_access_filter(
     organization_id: str,
     project_id: str,
     knowledge_types: list[str] | None = None,
+    document_ids: list[str] | None = None,
 ) -> qdrant_models.Filter:
     """Build mandatory Qdrant metadata filter enforcing org, project, and indexed=True isolation."""
     must_conditions: list[qdrant_models.Condition] = [
@@ -44,6 +45,13 @@ def build_access_filter(
             qdrant_models.FieldCondition(
                 key="knowledge_type",
                 match=qdrant_models.MatchAny(any=knowledge_types),
+            )
+        )
+    if document_ids:
+        must_conditions.append(
+            qdrant_models.FieldCondition(
+                key="document_id",
+                match=qdrant_models.MatchAny(any=document_ids),
             )
         )
     return qdrant_models.Filter(must=must_conditions)
@@ -138,6 +146,7 @@ class QdrantSemanticRetriever:
         project_id: str,
         top_k: int = 10,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Embed the query and search Qdrant scoped strictly to org, project, and indexed=True."""
         if not query or not query.strip() or top_k <= 0:
@@ -150,6 +159,7 @@ class QdrantSemanticRetriever:
             organization_id=organization_id,
             project_id=project_id,
             knowledge_types=knowledge_types,
+            document_ids=document_ids,
         )
 
         client = self._get_client()
@@ -190,6 +200,7 @@ class QdrantSemanticRetriever:
                 chunk.organization_id == organization_id
                 and chunk.project_id == project_id
                 and chunk.metadata.get("indexed") is True
+                and (not document_ids or chunk.document_id in document_ids)
             ):
                 results.append(chunk)
         return results
@@ -224,12 +235,14 @@ class QdrantChunkRepository(ChunkRepositoryProtocol):
         organization_id: str,
         project_id: str,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Fetch scoped, published (`indexed=True`) chunks from Qdrant."""
         qdrant_filter = build_access_filter(
             organization_id=organization_id,
             project_id=project_id,
             knowledge_types=knowledge_types,
+            document_ids=document_ids,
         )
         client = self._get_client()
         try:
@@ -258,6 +271,7 @@ class QdrantChunkRepository(ChunkRepositoryProtocol):
                 chunk.organization_id == organization_id
                 and chunk.project_id == project_id
                 and chunk.metadata.get("indexed") is True
+                and (not document_ids or chunk.document_id in document_ids)
             ):
                 chunks.append(chunk)
         return chunks

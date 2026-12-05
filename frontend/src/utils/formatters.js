@@ -50,41 +50,41 @@ export function getStatusStyles(status) {
     case "completed":
     case "ok":
     case "ready":
-      return "bg-emerald-500/10 text-emerald-300 border-emerald-500/25";
+      return "bg-emerald-500/10 text-emerald-800 border-emerald-500/25";
     case "processing":
     case "uploaded":
     case "pending":
-      return "bg-blue-500/10 text-blue-300 border-blue-500/25";
+      return "bg-blue-500/10 text-blue-800 border-blue-500/25";
     case "partial":
     case "degraded":
     case "review_required":
-      return "bg-amber-500/10 text-amber-300 border-amber-500/25";
+      return "bg-amber-500/10 text-amber-800 border-amber-500/25";
     case "failed":
     case "deleted":
     case "deleting":
-      return "bg-rose-500/10 text-rose-300 border-rose-500/25";
+      return "bg-rose-500/10 text-rose-800 border-rose-500/25";
     default:
-      return "bg-slate-700/40 text-slate-300 border-slate-600/40";
+      return "bg-slate-100 text-slate-700 border-slate-200";
   }
 }
 
 export function getMemoryTypeBadge(type) {
   switch (type) {
     case "decision":
-      return "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+      return "bg-echo-pale text-echo-accent border-[#BCD0E2]";
     case "solution":
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
+      return "bg-emerald-500/15 text-emerald-800 border-emerald-500/30";
     case "problem":
-      return "bg-rose-500/15 text-rose-300 border-rose-500/30";
+      return "bg-rose-500/15 text-rose-800 border-rose-500/30";
     case "action_item":
-      return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+      return "bg-amber-500/15 text-amber-800 border-amber-500/30";
     case "event":
-      return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
+      return "bg-cyan-500/15 text-cyan-800 border-cyan-500/30";
     case "lesson_learned":
-      return "bg-purple-500/15 text-purple-300 border-purple-500/30";
+      return "bg-purple-500/15 text-purple-800 border-purple-500/30";
     case "project_update":
-      return "bg-blue-500/15 text-blue-300 border-blue-500/30";
+      return "bg-blue-500/15 text-blue-800 border-blue-500/30";
     default:
-      return "bg-slate-700/40 text-slate-300 border-slate-600/40";
+      return "bg-slate-100 text-slate-700 border-slate-200";
   }
 }

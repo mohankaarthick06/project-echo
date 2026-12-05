@@ -1,330 +1,402 @@
-import { useState } from "react";
-import ReactMarkdown from "react-markdown";
+﻿import { useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
-  Bot,
-  Loader2,
-  MessageSquarePlus,
-  Send,
-  SlidersHorizontal,
-  Sparkles,
-  User,
+  ArrowUp, ArrowUpRight, BookOpen, ChevronDown, CircleAlert, FileText, History, Paperclip,
+  Search, ShieldCheck, SlidersHorizontal, Sparkles, X,
 } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { createConversation, getConversation, queryRag, extractApiError } from "../api/rag";
+import { getConversation, queryRag, extractApiError } from "../api/rag";
+import { uploadDocument } from "../api/documents";
+import { searchDiscovery } from "../api/discovery";
 import { useScope } from "../context/ScopeContext";
+import { recordRetrieval } from "../utils/retrievalActivity";
+import AnswerTurn from "../components/chat/AnswerTurn";
+import ChatDrawer from "../components/chat/ChatDrawer";
 import CitationList from "../components/chat/CitationList";
+import ConversationHistory from "../components/chat/ConversationHistory";
+import { getChatStorageKey, readChatPreferences, saveChatPreferences } from "../components/chat/chatPreferences";
+import { exampleFollowups, exampleId, exampleMessages, exampleQuestion } from "../components/chat/exampleConversation";
+import "./KnowledgeChat.css";
 
-export default function KnowledgeChat() {
-  const { organizationId, projectId } = useScope();
-  const [conversations, setConversations] = useState([]);
-  const [activeConversationId, setActiveConversationId] = useState(null);
-  const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState(null);
-  const [showOptions, setShowOptions] = useState(false);
+const RETRIEVAL_OPTIONS = [
+  ["enableQueryRewriting", "Query rewriting"],
+  ["enableQueryExpansion", "Query expansion"],
+  ["enableReranking", "Reranking"],
+  ["enableMmr", "Source diversity"],
+  ["enableCompression", "Excerpt compression"],
+];
+const DEFAULT_OPTIONS = { topK: 8, ...Object.fromEntries(RETRIEVAL_OPTIONS.map(([key]) => [key, true])) };
+const EXAMPLE_TITLE = "Payment API timeouts";
+const ATTACHMENT_ACCEPT = ".pdf,.docx,.pptx";
+const MAX_ATTACHMENTS = 10;
+const EMPTY_CONVERSATION = { id: null, turns: [] };
 
-  const [options, setOptions] = useState({
-    topK: 8,
-    enableQueryRewriting: true,
-    enableQueryExpansion: true,
-    enableReranking: true,
-    enableMmr: true,
-    enableCompression: true,
-  });
+function useNarrowLayout(query) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setMatches(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
 
-  const handleNewConversation = async () => {
-    setErrorMsg(null);
-    try {
-      const conv = await createConversation({
-        organizationId,
-        projectId,
-        title: `Session ${new Date().toLocaleTimeString()}`,
-      });
-      setConversations((prev) => [conv, ...prev]);
-      setActiveConversationId(conv.conversation_id);
-      setMessages([]);
-      toast.success("Started new conversation");
-    } catch (err) {
-      const msg = extractApiError(err, "Failed to create conversation");
-      setErrorMsg(msg);
-      toast.error(msg);
+function ConversationWorkspace({ scope, storageKey, prefill, showExample }) {
+  const { organizationId, projectId, principalId } = scope;
+  const [preferences, setPreferences] = useState(() => readChatPreferences(storageKey));
+  const [thread, setThread] = useState(() => !showExample && (prefill || preferences.history.length)
+    ? EMPTY_CONVERSATION : { id: exampleId, turns: exampleMessages });
+  const [draft, setDraft] = useState(prefill || "");
+  const [attachments, setAttachments] = useState([]);
+  const [historySearch, setHistorySearch] = useState("");
+  const [pending, setPending] = useState(null);
+  const [error, setError] = useState("");
+  const [options, setOptions] = useState(DEFAULT_OPTIONS);
+  const [evidenceSelection, setEvidenceSelection] = useState(null);
+  const [drawer, setDrawer] = useState(null);
+  const [enrichments, setEnrichments] = useState({});
+  const composerRef = useRef(null);
+  const scrollRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const sourceRefs = useRef([]);
+  const relatedRef = useRef(null);
+  const mounted = useRef(true);
+  const narrowHistory = useNarrowLayout("(max-width: 759px)");
+  const narrowSources = useNarrowLayout("(max-width: 1119px)");
+
+  const example = thread.id === exampleId;
+  const turns = thread.turns;
+  const latestAnswerIndex = turns.findLastIndex((turn) => turn.role === "assistant");
+  const evidenceIndex = evidenceSelection?.turn ?? latestAnswerIndex;
+  const evidence = pending?.kind === "history" || (example && pending?.kind === "ask") ? null : turns[evidenceIndex];
+  const evidenceLookup = enrichments[`${thread.id}:${evidenceIndex}`];
+  const history = [
+    ...preferences.history.filter((item) => item.pinned),
+    { id: exampleId, title: EXAMPLE_TITLE, pinned: preferences.examplePinned },
+    ...preferences.history.filter((item) => !item.pinned),
+  ];
+  const title = example ? EXAMPLE_TITLE : history.find((item) => item.id === thread.id)?.title || "New conversation";
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    saveChatPreferences(storageKey, preferences);
+  }, [storageKey, preferences]);
+
+  useEffect(() => {
+    if (prefill) {
+      if (!showExample) setThread(EMPTY_CONVERSATION);
+      setDraft(prefill);
+      setEvidenceSelection(null);
+      setError("");
     }
-  };
+  }, [prefill, showExample]);
 
-  const handleSelectConversation = async (convId) => {
-    setErrorMsg(null);
-    setActiveConversationId(convId);
-    try {
-      const data = await getConversation({
-        conversationId: convId,
-        organizationId,
-        projectId,
-      });
-      setMessages(data.turns || []);
-    } catch (err) {
-      setErrorMsg(extractApiError(err, "Failed to load conversation history"));
+  useEffect(() => {
+    if (!scrollRef.current) return;
+    if (thread.id === exampleId || pending?.kind === "history") {
+      scrollRef.current.scrollTop = 0;
+    } else if (turns.length || pending?.question) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  };
+  }, [thread.id, turns.length, pending?.question, pending?.kind]);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    const trimmed = input.trim();
-    if (!trimmed || loading) return;
+  useEffect(() => {
+    if (!evidenceSelection || (narrowSources && drawer !== "sources")) return;
+    const target = evidenceSelection.source === null
+      ? relatedRef.current
+      : sourceRefs.current[evidenceSelection.source];
+    target?.scrollIntoView({ block: "nearest" });
+  }, [evidenceSelection, narrowSources, drawer]);
 
-    setErrorMsg(null);
-    const optimisticUser = { role: "user", content: trimmed, citations: [] };
-    setMessages((prev) => [...prev, optimisticUser]);
-    setInput("");
-    setLoading(true);
+  function resetConversation() {
+    setThread(EMPTY_CONVERSATION);
+    setDraft("");
+    setAttachments([]);
+    setEvidenceSelection(null);
+    setError("");
+    setDrawer(null);
+    composerRef.current?.focus();
+  }
 
+  async function fetchRelated(id, index, question) {
+    const key = `${id}:${index}`;
+    if (!question || index < 0 || enrichments[key]) return;
+    setEnrichments((current) => ({ ...current, [key]: { status: "loading", items: [] } }));
     try {
-      const resp = await queryRag({
-        query: trimmed,
-        organizationId,
-        projectId,
-        conversationId: activeConversationId,
-        ...options,
-      });
+      const data = await searchDiscovery({ organizationId, projectId, principalId, text: question });
+      setEnrichments((current) => ({
+        ...current, [key]: { status: "ready", items: (data.recommendations || []).slice(0, 3) },
+      }));
+    } catch {
+      setEnrichments((current) => ({ ...current, [key]: { status: "unavailable", items: [] } }));
+    }
+  }
 
-      if (resp.conversation_id && resp.conversation_id !== activeConversationId) {
-        setActiveConversationId(resp.conversation_id);
-        setConversations((prev) => {
-          if (prev.some((c) => c.conversation_id === resp.conversation_id)) return prev;
-          return [
-            {
-              conversation_id: resp.conversation_id,
-              title: trimmed.slice(0, 42),
-            },
-            ...prev,
-          ];
-        });
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: resp.answer,
-          citations: resp.citations || [],
-          insufficient_evidence: resp.insufficient_evidence,
-          rewritten_query: resp.rewritten_query,
-          retrieval_metadata: resp.retrieval_metadata,
-        },
-      ]);
-    } catch (err) {
-      const msg = extractApiError(err, "RAG query failed");
-      setErrorMsg(msg);
-      toast.error(msg);
+  async function selectConversation(id) {
+    if (pending) return;
+    setDrawer(null);
+    if (id === thread.id) return;
+    setError("");
+    setEvidenceSelection(null);
+    if (id === exampleId) {
+      setThread({ id, turns: exampleMessages });
+      setDraft("");
+      setAttachments([]);
+      return;
+    }
+    setPending({ kind: "history" });
+    try {
+      const response = await getConversation({ conversationId: id, organizationId, projectId, principalId });
+      if (!mounted.current) return;
+      const restored = response.turns || [];
+      setThread({ id, turns: restored });
+      setDraft("");
+      setAttachments([]);
+      fetchRelated(id, restored.findLastIndex((turn) => turn.role === "assistant"),
+        restored.findLast((turn) => turn.role === "user")?.content);
+    } catch (problem) {
+      setError(extractApiError(problem, "Could not open this conversation"));
     } finally {
-      setLoading(false);
+      setPending(null);
     }
-  };
+  }
+
+  function togglePin(id) {
+    setPreferences((current) => id === exampleId ? { ...current, examplePinned: !current.examplePinned } : {
+      ...current,
+      history: current.history.map((item) => item.id === id ? { ...item, pinned: !item.pinned } : item),
+    });
+  }
+
+  async function ask(question, files = [], regeneration = null) {
+    const text = question.trim();
+    if (!text || pending) return;
+    const priorTurns = example ? [] : turns;
+    const priorId = example ? null : thread.id;
+    const userTurn = { role: "user", content: text, attachments: regeneration?.attachments || files.map(({ file }) => file.name) };
+    setPending({ kind: "ask", question: text, attachments: userTurn.attachments, uploading: files.some(({ indexed }) => !indexed) });
+    setError("");
+    let remainingFiles = files;
+
+    try {
+      for (const attachment of files.filter(({ indexed }) => !indexed)) {
+        const result = await uploadDocument({ file: attachment.file, organizationId, projectId, principalId });
+        if (!mounted.current) return;
+        if (result?.ingestion?.state !== "indexed" || !result?.id) {
+          throw new Error(result?.ingestion?.error_message || `${attachment.file.name} is still awaiting indexing. Try again once it is indexed.`);
+        }
+        remainingFiles = remainingFiles.map((item) => item === attachment ? { ...item, indexed: true, id: result.id } : item);
+        setAttachments(remainingFiles);
+      }
+      setPending((current) => ({ ...current, uploading: false }));
+      const documentIds = Array.from(new Set(regeneration?.document_ids || remainingFiles.map(({ id }) => id)));
+      const response = await queryRag({ query: text, organizationId, projectId, principalId, conversationId: priorId, documentIds, ...options });
+      recordRetrieval(scope);
+      if (!mounted.current) return;
+      const id = response.conversation_id;
+      const assistant = {
+        role: "assistant", content: response.answer, citations: response.citations || [],
+        insufficient_evidence: response.insufficient_evidence,
+      };
+      setThread({ id, turns: [...priorTurns, { ...userTurn, document_ids: documentIds }, assistant] });
+      if (!regeneration) setDraft("");
+      if (files.length) setAttachments([]);
+      setEvidenceSelection(null);
+      setPreferences((current) => {
+        const existing = current.history.find((item) => item.id === id);
+        const entry = existing || { id, title: text.slice(0, 88), pinned: false };
+        return { ...current, history: [entry, ...current.history.filter((item) => item.id !== id)] };
+      });
+      fetchRelated(id, priorTurns.length + 1, response.rewritten_query || text);
+    } catch (problem) {
+      setError(extractApiError(problem, "Could not complete this question"));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function chooseFiles(event) {
+    const files = Array.from(event.target.files);
+    event.target.value = "";
+    const accepted = files.filter((file) => file.size > 0 && /\.(pdf|docx|pptx)$/i.test(file.name));
+    if (accepted.length !== files.length) setError("Attach a non-empty PDF, DOCX, or PPTX file.");
+    else if (attachments.length + accepted.length > MAX_ATTACHMENTS) setError(`Attach up to ${MAX_ATTACHMENTS} documents per question.`);
+    else setError("");
+    setAttachments((current) => {
+      const keys = new Set(current.map(({ file }) => `${file.name}:${file.size}:${file.lastModified}`));
+      return [...current, ...accepted.filter((file) => {
+        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        if (keys.has(key)) return false;
+        keys.add(key);
+        return true;
+      }).map((file) => ({ file, indexed: false }))].slice(0, MAX_ATTACHMENTS);
+    });
+  }
+
+  function selectSource(turn, source) {
+    setEvidenceSelection({ turn, source });
+    if (narrowSources) setDrawer("sources");
+  }
+
+  function fillQuestion(question) {
+    setDraft(question);
+    composerRef.current?.focus();
+  }
+
+  async function copyAnswer(content) {
+    try {
+      await navigator.clipboard.writeText(content);
+      toast.success("Answer copied");
+    } catch {
+      toast.error("Clipboard is unavailable. Select the answer to copy it.");
+    }
+  }
+
+  function answerPreference(key, change) {
+    setPreferences((current) => ({
+      ...current,
+      reactions: { ...current.reactions, [key]: { ...current.reactions[key], ...change } },
+    }));
+  }
+
+  const latestQuestion = turns.findLast((turn) => turn.role === "user");
+  const followups = example ? exampleFollowups : [
+    "Which records support this answer?",
+    "What solutions were implemented?",
+    "What outcomes were documented?",
+  ];
+  const previousTurnsVisible = !(example && pending?.kind === "ask") && pending?.kind !== "history";
+  const sources = evidence?.citations || [];
+  const historyContent = <ConversationHistory history={history} activeId={thread.id} lookup={historySearch} onLookup={setHistorySearch}
+    onNew={resetConversation} onPin={togglePin} onSelect={selectConversation} onClose={() => setDrawer(null)} disabled={!!pending} />;
+  const evidenceContent = <CitationList sources={sources} activeIndex={evidenceSelection?.source}
+    related={evidence?.related || evidenceLookup?.items || []} example={example} projectId={projectId} lookupState={evidenceLookup?.status}
+    loading={!!pending} sourceRefs={sourceRefs} relatedRef={relatedRef} onClose={() => setDrawer(null)}
+    onSelect={(index) => setEvidenceSelection({ turn: evidenceIndex, source: index })} />;
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left Conversation History Sidebar */}
-      <div className="echo-card flex flex-col p-4 lg:col-span-3">
-        <button
-          type="button"
-          onClick={handleNewConversation}
-          className="echo-btn-primary w-full"
-        >
-          <MessageSquarePlus className="h-4 w-4" />
-          New Conversation
-        </button>
+    <div className="chat-layout">
+      {!narrowHistory && <aside className="chat-history-panel" aria-label="Conversation history">{historyContent}</aside>}
+      {narrowHistory && drawer === "history" &&
+        <ChatDrawer label="Conversation history" onClose={() => setDrawer(null)}>{historyContent}</ChatDrawer>}
 
-        <div className="mt-4">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
-            Session History
-          </p>
-          {conversations.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-500">
-              Ask a question or click New Conversation to start a scoped session.
-            </p>
-          ) : (
-            <div className="mt-2 space-y-1.5">
-              {conversations.map((conv) => (
-                <button
-                  key={conv.conversation_id}
-                  type="button"
-                  onClick={() => handleSelectConversation(conv.conversation_id)}
-                  className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition ${
-                    conv.conversation_id === activeConversationId
-                      ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                      : "border-slate-800 bg-slate-900/50 text-slate-300 hover:border-slate-700"
-                  }`}
-                >
-                  <p className="truncate font-medium">
-                    {conv.title || conv.conversation_id}
-                  </p>
-                  <p className="truncate text-[10px] text-slate-400">
-                    {conv.conversation_id}
-                  </p>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main Chat Window */}
-      <div className="echo-card flex h-[calc(100vh-11rem)] min-h-[520px] flex-col lg:col-span-9">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3">
-          <div>
-            <p className="text-sm font-semibold text-slate-100">
-              Organizational Memory Q&A
-            </p>
-            <p className="text-[11px] text-slate-400">
-              Scoped to {organizationId} / {projectId} • Grounded Adaption RAG
-            </p>
+      <section className="chat-conversation" aria-label="Conversation">
+        <header className="chat-conversation-header">
+          <div className="chat-conversation-heading">
+            {narrowHistory && <button type="button" className="echo-icon-button" onClick={() => setDrawer("history")} aria-label="Conversation history"><History size={19} /></button>}
+            <div><h2>{title}</h2><p><ShieldCheck size={13} /> {example ? "Example conversation" : projectId}</p></div>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowOptions((prev) => !prev)}
-            className="echo-btn-secondary px-3 py-1.5 text-xs"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Retrieval Options
-          </button>
-        </div>
-
-        {showOptions && (
-          <div className="grid grid-cols-2 gap-3 border-b border-slate-800 bg-slate-900/50 px-5 py-3 text-xs sm:grid-cols-3">
-            {[
-              ["enableQueryRewriting", "Query Rewriting"],
-              ["enableQueryExpansion", "Query Expansion"],
-              ["enableReranking", "BGE Reranking"],
-              ["enableMmr", "MMR Diversity"],
-              ["enableCompression", "Compression"],
-            ].map(([key, label]) => (
-              <label key={key} className="flex items-center gap-2 text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={options[key]}
-                  onChange={(e) =>
-                    setOptions((prev) => ({ ...prev, [key]: e.target.checked }))
-                  }
-                  className="rounded border-slate-700 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-                />
+          {narrowSources && <button type="button" className="echo-btn-secondary chat-mobile-sources" onClick={() => setDrawer("sources")}><BookOpen size={15} /> Sources{sources.length ? ` (${sources.length})` : ""}</button>}
+          <details className="chat-options">
+            <summary aria-label="Retrieval options" title="Retrieval options"><SlidersHorizontal size={16} /><ChevronDown size={12} /></summary>
+            <div className="chat-options-content">
+              <strong>Retrieval options</strong>
+              {RETRIEVAL_OPTIONS.map(([key, label]) => <label key={key}>
+                <input type="checkbox" checked={options[key]} onChange={(event) => setOptions((current) => ({ ...current, [key]: event.target.checked }))} />
                 {label}
-              </label>
-            ))}
-            <div className="flex items-center gap-2">
-              <span className="text-slate-400">Top K:</span>
-              <input
-                type="number"
-                min={1}
-                max={30}
-                value={options.topK}
-                onChange={(e) =>
-                  setOptions((prev) => ({
-                    ...prev,
-                    topK: Math.max(1, Number(e.target.value) || 8),
-                  }))
-                }
-                className="echo-input w-16 py-1 text-xs"
-              />
+              </label>)}
+              <label>Maximum sources<input type="number" min="1" max="50" value={options.topK}
+                onChange={(event) => setOptions((current) => ({ ...current, topK: Math.min(50, Math.max(1, Number(event.target.value) || 1)) }))} /></label>
             </div>
-          </div>
-        )}
+          </details>
+        </header>
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center text-center">
-              <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-500/30 bg-indigo-500/10 text-indigo-300">
-                <Sparkles className="h-5 w-5" />
+        <div className="chat-panel-scroll chat-transcript" ref={scrollRef}>
+          <div className="chat-transcript-inner">
+            {example && previousTurnsVisible && (
+              <p className="chat-example-note"><BookOpen size={15} /> Example walkthrough with illustrative sources. Ask a question to search your workspace documents.</p>
+            )}
+            {!turns.length && !pending && (
+              <div className="chat-empty">
+                <span><Sparkles size={24} /></span><h3>Ask Project ECHO</h3>
+                <p>Search your workspace documents for decisions, incidents, and solutions. Open a citation to see the evidence behind the answer.</p>
+                <button type="button" onClick={() => selectConversation(exampleId)}><BookOpen size={16} /> View an example conversation <ArrowUpRight size={14} /></button>
               </div>
-              <h3 className="text-sm font-semibold text-slate-200">
-                Ask Project Echo anything about your organization
-              </h3>
-              <p className="mt-1 max-w-md text-xs text-slate-400">
-                Answers are grounded strictly in indexed documents from{" "}
-                <span className="text-slate-200">{projectId}</span> with expandable
-                source citations.
-              </p>
-            </div>
-          ) : (
-            messages.map((msg, idx) => (
-              <div
-                key={idx}
-                className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-              >
-                {msg.role === "assistant" && (
-                  <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-500/30 bg-indigo-500/15 text-indigo-300">
-                    <Bot className="h-4 w-4" />
-                  </div>
-                )}
-
-                <div
-                  className={`max-w-3xl rounded-xl px-4 py-3 text-sm ${
-                    msg.role === "user"
-                      ? "bg-indigo-600 text-white"
-                      : "border border-slate-800 bg-slate-900/80 text-slate-200"
-                  }`}
-                >
-                  {msg.rewritten_query && (
-                    <p className="mb-2 text-[11px] text-indigo-300">
-                      Rewritten query: {msg.rewritten_query}
-                    </p>
-                  )}
-                  {msg.insufficient_evidence && (
-                    <div className="mb-2 inline-flex items-center gap-1.5 rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-                      <AlertTriangle className="h-3 w-3" />
-                      Insufficient Evidence
-                    </div>
-                  )}
-                  <div className="prose prose-invert prose-sm max-w-none leading-relaxed">
-                    <ReactMarkdown>{msg.content}</ReactMarkdown>
-                  </div>
-                  <CitationList citations={msg.citations} />
+            )}
+            {previousTurnsVisible && turns.map((turn, index) => {
+              const key = `${thread.id}:${index}`;
+              const lookup = enrichments[key];
+              return turn.role === "user" ? (
+                <div className="chat-user-turn" key={key}>
+                  <span>You</span><p>{turn.content}</p>
+                  {!!(turn.attachments?.length || turn.document_ids?.length) && <small><Paperclip size={13} />
+                    {turn.attachments?.length ? turn.attachments.join(", ") : `${turn.document_ids.length} attached ${turn.document_ids.length === 1 ? "document" : "documents"}`}
+                  </small>}
                 </div>
-
-                {msg.role === "user" && (
-                  <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-300">
-                    <User className="h-4 w-4" />
-                  </div>
-                )}
+              ) : (
+                <AnswerTurn key={key} message={{ ...turn, related: turn.related || lookup?.items }} example={example}
+                  lookupState={lookup?.status} preferences={preferences.reactions[key] || {}}
+                  onSelectSource={(indexOfSource) => selectSource(index, indexOfSource)}
+                  onCopy={() => copyAnswer(turn.content)} onPreference={(change) => answerPreference(key, change)}
+                  onRegenerate={!pending && index === latestAnswerIndex && latestQuestion
+                    ? () => ask(latestQuestion.content, [], latestQuestion) : null} />
+              );
+            })}
+            {pending?.kind === "ask" && (
+              <div className="chat-user-turn"><span>You</span><p>{pending.question}</p>
+                {!!pending.attachments.length && <small><Paperclip size={13} />{pending.attachments.join(", ")}</small>}
               </div>
-            ))
-          )}
-
-          {loading && (
-            <div className="flex items-center gap-3 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
-              Retrieving evidence and generating grounded response via Adaption...
-            </div>
-          )}
-
-          {errorMsg && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
-              {errorMsg}
-            </div>
-          )}
+            )}
+            {pending && (
+              <div className="chat-skeleton" role="status">
+                <strong><Search size={15} /> {pending.kind === "history" ? "Opening conversation…" : pending.uploading ? "Indexing attachments…" : "Searching workspace documents…"}</strong>
+                <i /><i /><i />
+              </div>
+            )}
+            {!pending && latestAnswerIndex >= 0 && (
+              <section className="chat-followups">
+                <h3>Suggested follow-ups</h3>
+                {followups.map((question) => <button key={question} type="button" onClick={() => fillQuestion(question)}>{question}<ArrowUpRight size={14} /></button>)}
+              </section>
+            )}
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="border-t border-slate-800 p-4">
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a question or follow-up about decisions, incidents, or documents..."
-              className="echo-input flex-1"
-              disabled={loading}
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              className="echo-btn-primary"
-            >
-              <Send className="h-4 w-4" />
-              Send
-            </button>
+        <form className="chat-composer" onSubmit={(event) => { event.preventDefault(); ask(draft, attachments); }}>
+          <div className="chat-composer-inner">
+            {error && <div className="chat-error" role="alert"><CircleAlert size={16} /><span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={15} /></button></div>}
+            {!!attachments.length && <div className="chat-attached-files">
+              {attachments.map((item) => <span key={`${item.file.name}:${item.file.size}:${item.file.lastModified}`}><FileText size={14} /> {item.file.name}{item.indexed ? " (indexed)" : ""}
+                <button type="button" aria-label={`Remove ${item.file.name}`} disabled={!!pending}
+                  onClick={() => setAttachments((current) => current.filter((entry) => entry !== item))}><X size={14} /></button></span>)}
+            </div>}
+            <div className="chat-compose-box">
+              <button type="button" className="echo-icon-button" aria-label="Attach documents" title="Attach PDF, DOCX, or PPTX" disabled={!!pending}
+                onClick={() => fileInputRef.current?.click()}><Paperclip size={19} /></button>
+              <input type="file" multiple accept={ATTACHMENT_ACCEPT} ref={fileInputRef} onChange={chooseFiles} hidden aria-label="Choose documents" />
+              <textarea ref={composerRef} aria-label="Ask Project ECHO" placeholder="Ask about a decision, incident, or past solution…"
+                rows={1} maxLength={4000} value={draft} onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    if (draft.trim() && !pending) event.currentTarget.form.requestSubmit();
+                  }
+                }} />
+              <button type="submit" className="chat-send" aria-label="Send message" disabled={!draft.trim() || !!pending}><ArrowUp size={20} /></button>
+            </div>
+            <p className="chat-composer-caption"><ShieldCheck size={13} /> {attachments.length
+              ? `Attachments are indexed in ${projectId} and used as sources for this question.` : "Check cited excerpts for important decisions."}</p>
           </div>
         </form>
-      </div>
+      </section>
+
+      {!narrowSources && <aside className="chat-evidence-panel" aria-label="Evidence and citations">{evidenceContent}</aside>}
+      {narrowSources && drawer === "sources" &&
+        <ChatDrawer label="Sources and related knowledge" onClose={() => setDrawer(null)}>{evidenceContent}</ChatDrawer>}
     </div>
   );
+}
+
+export default function KnowledgeChat() {
+  const scope = useScope();
+  const [searchParams] = useSearchParams();
+  const storageKey = getChatStorageKey(scope);
+  const showExample = searchParams.get("example") === "payment";
+  return <ConversationWorkspace key={`${storageKey}:${showExample}`} scope={scope} storageKey={storageKey}
+    prefill={searchParams.get("q")} showExample={showExample} />;
 }

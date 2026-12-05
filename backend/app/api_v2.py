@@ -183,3 +183,18 @@ def get_latest_evaluation(request: Request) -> ApiResponse[EvalReportOut]:
     if not report_path.exists():
         raise AppError(404, "report_not_found", "No evaluation report has been generated yet.")
     return ApiResponse(data=EvalReportOut.model_validate_json(report_path.read_text(encoding="utf-8")))
+
+
+@router.get("/adaption/status", tags=["adaption"])
+def adaption_status(request: Request, probe_models: bool = False) -> ApiResponse[dict]:
+    return ApiResponse(data=request.app.state.adaption.status(probe_models=probe_models))
+
+
+@router.post("/adaption/augment-qa", tags=["adaption"])
+def adaption_augment_qa(
+    request: Request,
+    organization_id: ScopeId = "org_demo",
+    project_id: ScopeId = "project_echo",
+    count: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> ApiResponse[dict]:
+    return ApiResponse(data=request.app.state.adaption.generate_qa_pairs(organization_id, project_id, count=count))

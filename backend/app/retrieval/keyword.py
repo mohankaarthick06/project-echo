@@ -28,6 +28,7 @@ class BM25KeywordRetriever:
         project_id: str,
         top_k: int = 10,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Retrieve top-k chunks via BM25 keyword matching within access boundaries."""
         if not query or not query.strip() or top_k <= 0:
@@ -37,6 +38,7 @@ class BM25KeywordRetriever:
             organization_id=organization_id,
             project_id=project_id,
             knowledge_types=knowledge_types,
+            **({"document_ids": document_ids} if document_ids else {}),
         )
         if not scoped_chunks:
             return []

@@ -3,7 +3,7 @@ import json
 import logging
 from math import isfinite
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 
 import numpy as np
 
@@ -26,7 +26,7 @@ class LocalFaissVectorStore:
         self.collection = collection
         self.dimension = dimension
         self.client = _NoopClient()
-        self._lock = Lock()
+        self._lock = RLock()
         self._records: dict[str, dict] = {}
         self._load()
 
@@ -172,7 +172,7 @@ class QdrantService:
         self.client = client
         self.collection = collection
         self.dimension = dimension
-        self._lock = Lock()
+        self._lock = RLock()
         self._initialized = False
 
     @classmethod
@@ -235,47 +235,52 @@ class QdrantService:
             raise ValueError("Expected one vector per chunk")
         for vector in vectors:
             self._validate_vector(vector)
-        self.ensure_collection()
-        points = [models.PointStruct(id=chunk.chunk_id, vector=list(vector),
-                                    payload={**chunk.model_dump(), "indexed": False})
-                  for chunk, vector in zip(chunks, vectors, strict=True)]
-        if points:
-            self.client.upsert(self.collection, points=points, wait=True)
+        with self._lock:
+            self.ensure_collection()
+            points = [models.PointStruct(id=chunk.chunk_id, vector=list(vector),
+                                        payload={**chunk.model_dump(), "indexed": False})
+                      for chunk, vector in zip(chunks, vectors, strict=True)]
+            if points:
+                self.client.upsert(self.collection, points=points, wait=True)
 
     def publish_document(self, organization_id: str, project_id: str, document_id: str) -> None:
-        self.client.set_payload(self.collection, payload={"indexed": True}, wait=True,
-                                points=self._scope(organization_id, project_id, document_id))
+        with self._lock:
+            self.client.set_payload(self.collection, payload={"indexed": True}, wait=True,
+                                    points=self._scope(organization_id, project_id, document_id))
 
     def delete_document(self, organization_id: str, project_id: str, document_id: str) -> None:
         from qdrant_client import models
 
-        if self.client.collection_exists(self.collection):
-            self.client.delete(self.collection, wait=True, points_selector=models.FilterSelector(
-                filter=self._scope(organization_id, project_id, document_id),
-            ))
+        with self._lock:
+            if self.client.collection_exists(self.collection):
+                self.client.delete(self.collection, wait=True, points_selector=models.FilterSelector(
+                    filter=self._scope(organization_id, project_id, document_id),
+                ))
 
     def list_chunks(self, organization_id: str, project_id: str, *, document_id: str | None = None,
                     knowledge_types: Sequence[str] | None = None,
                     limit: int = 100, offset: str | int | None = None) -> tuple[list[Chunk], str | int | None]:
-        self.ensure_collection()
-        points, next_offset = self.client.scroll(
-            self.collection,
-            scroll_filter=self._scope(organization_id, project_id, document_id, knowledge_types=knowledge_types, indexed=True),
-            limit=limit, offset=offset, with_payload=True, with_vectors=False,
-        )
-        return [Chunk.model_validate(point.payload) for point in points], next_offset
+        with self._lock:
+            self.ensure_collection()
+            points, next_offset = self.client.scroll(
+                self.collection,
+                scroll_filter=self._scope(organization_id, project_id, document_id, knowledge_types=knowledge_types, indexed=True),
+                limit=limit, offset=offset, with_payload=True, with_vectors=False,
+            )
+            return [Chunk.model_validate(point.payload) for point in points], next_offset
 
     def search(self, organization_id: str, project_id: str, vector: Sequence[float], *,
                document_id: str | None = None, knowledge_types: Sequence[str] | None = None,
                limit: int = 10) -> list[ChunkMatch]:
         self._validate_vector(vector)
-        self.ensure_collection()
-        result = self.client.query_points(
-            self.collection, query=list(vector),
-            query_filter=self._scope(organization_id, project_id, document_id, knowledge_types=knowledge_types, indexed=True),
-            limit=limit, with_payload=True, with_vectors=False,
-        )
-        return [ChunkMatch(chunk=Chunk.model_validate(point.payload), score=point.score) for point in result.points]
+        with self._lock:
+            self.ensure_collection()
+            result = self.client.query_points(
+                self.collection, query=list(vector),
+                query_filter=self._scope(organization_id, project_id, document_id, knowledge_types=knowledge_types, indexed=True),
+                limit=limit, with_payload=True, with_vectors=False,
+            )
+            return [ChunkMatch(chunk=Chunk.model_validate(point.payload), score=point.score) for point in result.points]
 
     def _validate_vector(self, vector: Sequence[float]) -> None:
         if len(vector) != self.dimension or not all(map(isfinite, vector)):

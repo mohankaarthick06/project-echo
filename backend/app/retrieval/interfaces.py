@@ -64,6 +64,7 @@ class ChunkRepositoryProtocol(Protocol):
         organization_id: str,
         project_id: str,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Return chunks belonging strictly to the given organization and project."""
         ...
@@ -80,6 +81,7 @@ class RetrieverProtocol(Protocol):
         project_id: str,
         top_k: int = 10,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Retrieve ranked chunks scoped to organization_id and project_id."""
         ...
@@ -100,6 +102,7 @@ class InMemoryChunkRepository:
         organization_id: str,
         project_id: str,
         knowledge_types: list[str] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """Return chunks strictly matching organization_id, project_id, and optional types."""
         allowed_types = set(knowledge_types) if knowledge_types else None
@@ -108,6 +111,8 @@ class InMemoryChunkRepository:
             if chunk.organization_id != organization_id or chunk.project_id != project_id:
                 continue
             if allowed_types is not None and chunk.knowledge_type not in allowed_types:
+                continue
+            if document_ids and chunk.document_id not in document_ids:
                 continue
             results.append(chunk.model_copy(deep=True))
         return results

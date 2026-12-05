@@ -101,6 +101,7 @@ class InMemoryConversationStore:
         role: str,
         content: str,
         citations: list[Citation] | None = None,
+        document_ids: list[str] | None = None,
     ) -> ConversationResponse:
         """Append a turn after verifying organization and project ownership."""
         with self._lock:
@@ -120,6 +121,7 @@ class InMemoryConversationStore:
                 role=role,  # type: ignore[arg-type]
                 content=content,
                 citations=list(citations or []),
+                document_ids=list(document_ids or []),
                 timestamp=datetime.now(timezone.utc),
             )
             record.turns.append(turn)

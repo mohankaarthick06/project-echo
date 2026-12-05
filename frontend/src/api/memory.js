@@ -2,6 +2,7 @@ import { apiClient, extractApiError } from "./axios";
 
 /**
  * Member 3 Organizational Memory endpoints (require X-Organization-ID header).
+ * @param {{ organizationId: string, projectId?: string | null, memoryType?: string | null, startDate?: string | null, endDate?: string | null }} scope
  */
 export async function listMemories({
   organizationId,

@@ -1,16 +1,17 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ["./index.html", "./src/**/*.{js,jsx}"],
+  content: ["./index.html", "./src/**/*.{js,jsx,ts,tsx}"],
   theme: {
     extend: {
       colors: {
         echo: {
-          bg: "#090D16",
-          surface: "#0F1624",
-          elevated: "#161F33",
-          border: "#1E293B",
-          accent: "#6366F1",
-          blue: "#3B82F6",
+          bg: "var(--echo-background)",
+          surface: "var(--echo-surface)",
+          elevated: "var(--echo-white)",
+          border: "var(--echo-border)",
+          accent: "var(--echo-navy)",
+          blue: "var(--echo-blue)",
+          pale: "var(--echo-pale-blue)",
         },
       },
       fontFamily: {

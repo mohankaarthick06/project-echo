@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Database,
@@ -40,7 +41,9 @@ const KNOWLEDGE_TYPES = [
 
 export default function Documents() {
   const { organizationId, projectId } = useScope();
+  const { hash } = useLocation();
   const fileInputRef = useRef(null);
+  const uploadRef = useRef(null);
 
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -69,6 +72,12 @@ export default function Documents() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (hash === "#upload") {
+      uploadRef.current?.focus();
+    }
+  }, [hash]);
 
   const validateAndUpload = async (file) => {
     if (!file) return;
@@ -176,13 +185,13 @@ export default function Documents() {
   return (
     <div className="space-y-6">
       {/* Upload Panel */}
-      <div className="echo-card p-5">
+      <div id="upload" ref={uploadRef} tabIndex={-1} className="echo-card scroll-mt-20 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">
+            <h2 className="text-sm font-semibold text-slate-900">
               Upload Organizational Documents
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-600">
               Supports PDF, DOCX, and PPTX • Embeddings: sentence-transformers/all-MiniLM-L6-v2
             </p>
           </div>
@@ -220,15 +229,15 @@ export default function Documents() {
           onClick={() => fileInputRef.current?.click()}
           className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition ${
             dragActive
-              ? "border-indigo-400 bg-indigo-500/10"
-              : "border-slate-700/80 bg-slate-900/40 hover:border-slate-600"
+              ? "border-echo-blue bg-echo-pale"
+              : "border-slate-200 bg-slate-50 hover:border-slate-200"
           }`}
         >
-          <UploadCloud className="mb-2 h-8 w-8 text-indigo-400" />
-          <p className="text-sm font-medium text-slate-200">
+          <UploadCloud className="mb-2 h-8 w-8 text-echo-accent" />
+          <p className="text-sm font-medium text-slate-800">
             Drag & drop a PDF, DOCX, or PPTX file here, or click to browse
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-slate-600">
             Target scope: {organizationId} / {projectId}
           </p>
           <input
@@ -246,13 +255,13 @@ export default function Documents() {
 
         {uploadProgress !== null && (
           <div className="mt-3">
-            <div className="flex justify-between text-xs text-slate-400 mb-1">
+            <div className="flex justify-between text-xs text-slate-600 mb-1">
               <span>Uploading and indexing document...</span>
               <span>{uploadProgress}%</span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
               <div
-                className="h-full bg-indigo-500 transition-all"
+                className="h-full bg-echo-accent transition-all"
                 style={{ width: `${uploadProgress}%` }}
               />
             </div>
@@ -306,7 +315,7 @@ export default function Documents() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600">
                   <th className="py-3 pr-4">Document</th>
                   <th className="py-3 pr-4">Category</th>
                   <th className="py-3 pr-4">Size</th>
@@ -316,40 +325,40 @@ export default function Documents() {
                   <th className="py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-slate-200">
                 {filteredDocs.map((doc) => (
-                  <tr key={doc.id} className="hover:bg-slate-900/50">
+                  <tr key={doc.id} className="hover:bg-slate-50">
                     <td className="py-3 pr-4">
                       <button
                         type="button"
                         onClick={() => handleInspect(doc.id)}
-                        className="font-medium text-slate-100 hover:text-indigo-300 text-left"
+                        className="font-medium text-slate-900 hover:text-echo-accent text-left"
                       >
                         {doc.source_name}
                       </button>
                       <p className="text-[10px] text-slate-500">v{doc.version} • {doc.id}</p>
                       {doc.ingestion?.error_message && (
-                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-rose-400">
+                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-rose-800">
                           <AlertTriangle className="h-3 w-3" />
                           {doc.ingestion.error_message}
                         </p>
                       )}
                     </td>
-                    <td className="py-3 pr-4 text-slate-300">{doc.knowledge_type}</td>
-                    <td className="py-3 pr-4 text-slate-400">{formatBytes(doc.size_bytes)}</td>
-                    <td className="py-3 pr-4 text-slate-300">
+                    <td className="py-3 pr-4 text-slate-700">{doc.knowledge_type}</td>
+                    <td className="py-3 pr-4 text-slate-600">{formatBytes(doc.size_bytes)}</td>
+                    <td className="py-3 pr-4 text-slate-700">
                       {doc.ingestion?.chunk_count ?? 0}
                     </td>
                     <td className="py-3 pr-4">
                       <StatusBadge status={doc.ingestion?.state} />
                     </td>
-                    <td className="py-3 pr-4 text-slate-400">{formatDate(doc.created_at)}</td>
+                    <td className="py-3 pr-4 text-slate-600">{formatDate(doc.created_at)}</td>
                     <td className="py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleReindex(doc.id)}
-                          className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+                          className="rounded p-1.5 text-slate-600 hover:bg-slate-100 hover:text-echo-accent"
                           title="Reindex document"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
@@ -357,7 +366,7 @@ export default function Documents() {
                         <button
                           type="button"
                           onClick={() => handleDelete(doc.id, doc.source_name)}
-                          className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                          className="rounded p-1.5 text-slate-600 hover:bg-slate-100 hover:text-rose-800"
                           title="Delete document"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -376,48 +385,48 @@ export default function Documents() {
       {selectedDoc && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="echo-card w-full max-w-lg p-5">
-            <div className="flex items-start justify-between border-b border-slate-800 pb-3">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-sm font-semibold text-slate-900">
                   {selectedDoc.source_name}
                 </h3>
-                <p className="text-[11px] text-slate-400">{selectedDoc.id}</p>
+                <p className="text-[11px] text-slate-600">{selectedDoc.id}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedDoc(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded p-1 text-slate-600 hover:bg-slate-100 hover:text-echo-accent"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
               <div>
-                <dt className="text-slate-400">Status</dt>
+                <dt className="text-slate-600">Status</dt>
                 <dd className="mt-0.5"><StatusBadge status={selectedDoc.ingestion?.state} /></dd>
               </div>
               <div>
-                <dt className="text-slate-400">Chunks Indexed</dt>
-                <dd className="mt-0.5 text-slate-200">{selectedDoc.ingestion?.chunk_count}</dd>
+                <dt className="text-slate-600">Chunks Indexed</dt>
+                <dd className="mt-0.5 text-slate-800">{selectedDoc.ingestion?.chunk_count}</dd>
               </div>
               <div>
-                <dt className="text-slate-400">File Type & Size</dt>
-                <dd className="mt-0.5 text-slate-200">
+                <dt className="text-slate-600">File Type & Size</dt>
+                <dd className="mt-0.5 text-slate-800">
                   {selectedDoc.file_type.toUpperCase()} • {formatBytes(selectedDoc.size_bytes)}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-400">Knowledge Type</dt>
-                <dd className="mt-0.5 text-slate-200">{selectedDoc.knowledge_type}</dd>
+                <dt className="text-slate-600">Knowledge Type</dt>
+                <dd className="mt-0.5 text-slate-800">{selectedDoc.knowledge_type}</dd>
               </div>
               <div className="col-span-2">
-                <dt className="text-slate-400">SHA-256</dt>
-                <dd className="mt-0.5 break-all font-mono text-[11px] text-slate-300">
+                <dt className="text-slate-600">SHA-256</dt>
+                <dd className="mt-0.5 break-all font-mono text-[11px] text-slate-700">
                   {selectedDoc.content_sha256}
                 </dd>
               </div>
               {selectedDoc.ingestion?.error_message && (
-                <div className="col-span-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-200">
+                <div className="col-span-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-800">
                   {selectedDoc.ingestion.error_message}
                 </div>
               )}

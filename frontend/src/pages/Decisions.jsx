@@ -70,9 +70,9 @@ export default function Decisions() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-600">
           Decision history and conflict detection for{" "}
-          <span className="font-medium text-slate-200">
+          <span className="font-medium text-slate-800">
             {organizationId} / {projectId}
           </span>
         </p>
@@ -85,14 +85,14 @@ export default function Decisions() {
       {/* Conflicting Decisions Panel */}
       <div className="echo-card p-5">
         <div className="mb-3 flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 text-amber-400" />
-          <h2 className="text-sm font-semibold text-slate-100">
+          <AlertTriangle className="h-4 w-4 text-amber-800" />
+          <h2 className="text-sm font-semibold text-slate-900">
             Detected Conflicts ({conflicts.length})
           </h2>
         </div>
 
         {conflicts.length === 0 ? (
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-600">
             No conflicting decisions or contradictory memories detected in this project.
           </p>
         ) : (
@@ -103,13 +103,13 @@ export default function Decisions() {
                 className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-amber-200">
+                  <span className="font-semibold text-amber-800">
                     {conflict.conflict_type}
                   </span>
                   <StatusBadge status={conflict.status} label="Review Required" />
                 </div>
-                <p className="mt-2 text-slate-200">{conflict.explanation}</p>
-                <p className="mt-2 text-[11px] text-slate-400">
+                <p className="mt-2 text-slate-800">{conflict.explanation}</p>
+                <p className="mt-2 text-[11px] text-slate-600">
                   Memory IDs: {conflict.memory_ids.join(", ")}
                 </p>
               </div>
@@ -121,7 +121,7 @@ export default function Decisions() {
       {/* Extracted Decisions & Details */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="space-y-3 lg:col-span-7">
-          <h2 className="text-sm font-semibold text-slate-100">
+          <h2 className="text-sm font-semibold text-slate-900">
             Extracted Decisions ({decisions.length})
           </h2>
           {decisions.length === 0 ? (
@@ -136,13 +136,13 @@ export default function Decisions() {
                 key={dec.memory_id}
                 type="button"
                 onClick={() => handleSelectDecision(dec.memory_id)}
-                className={`echo-card w-full p-4 text-left transition hover:border-indigo-500/40 ${
+                className={`echo-card w-full p-4 text-left transition hover:border-[#BCD0E2] ${
                   selectedDetail?.memory_id === dec.memory_id
-                    ? "border-indigo-500/60"
+                    ? "border-[#BCD0E2]"
                     : ""
                 }`}
               >
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
                   <span>
                     v{dec.version} •{" "}
                     {dec.is_superseded ? "Superseded" : "Active Decision"}
@@ -152,8 +152,8 @@ export default function Decisions() {
                     {formatDate(dec.timestamp)}
                   </span>
                 </div>
-                <p className="mt-2 text-sm text-slate-100">{dec.content}</p>
-                <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                <p className="mt-2 text-sm text-slate-900">{dec.content}</p>
+                <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-600">
                   <FileText className="h-3 w-3" />
                   {dec.source_name || dec.source_document_id}
                 </p>
@@ -163,47 +163,47 @@ export default function Decisions() {
         </div>
 
         <div className="echo-card h-fit p-5 lg:col-span-5">
-          <h2 className="text-sm font-semibold text-slate-100">
+          <h2 className="text-sm font-semibold text-slate-900">
             Decision Intelligence Detail
           </h2>
           {loadingDetail ? (
-            <p className="mt-3 text-xs text-slate-400">Loading details...</p>
+            <p className="mt-3 text-xs text-slate-600">Loading details...</p>
           ) : !selectedDetail ? (
-            <p className="mt-3 text-xs text-slate-400">
+            <p className="mt-3 text-xs text-slate-600">
               Select a decision on the left to inspect its reasoning, source
               document, and related memory IDs.
             </p>
           ) : (
             <div className="mt-4 space-y-3 text-xs">
-              <p className="text-sm font-medium text-slate-100">
+              <p className="text-sm font-medium text-slate-900">
                 {selectedDetail.content}
               </p>
               {selectedDetail.reasoning && (
-                <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                  <p className="font-semibold text-slate-300">Documented Reasoning</p>
-                  <p className="mt-1 text-slate-400">{selectedDetail.reasoning}</p>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  <p className="font-semibold text-slate-700">Documented Reasoning</p>
+                  <p className="mt-1 text-slate-600">{selectedDetail.reasoning}</p>
                 </div>
               )}
-              <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-slate-300">
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-slate-700">
                 <p>
-                  <span className="text-slate-400">Decision ID:</span>{" "}
+                  <span className="text-slate-600">Decision ID:</span>{" "}
                   {selectedDetail.memory_id}
                 </p>
                 <p>
-                  <span className="text-slate-400">Source Document:</span>{" "}
+                  <span className="text-slate-600">Source Document:</span>{" "}
                   {selectedDetail.source_document_id}
                 </p>
                 <p>
-                  <span className="text-slate-400">Source Chunk:</span>{" "}
+                  <span className="text-slate-600">Source Chunk:</span>{" "}
                   {selectedDetail.source_chunk_id}
                 </p>
                 <p>
-                  <span className="text-slate-400">Timestamp:</span>{" "}
+                  <span className="text-slate-600">Timestamp:</span>{" "}
                   {formatDate(selectedDetail.timestamp)}
                 </p>
                 {selectedDetail.related_memory_ids?.length > 0 && (
                   <p>
-                    <span className="text-slate-400">Related Memories:</span>{" "}
+                    <span className="text-slate-600">Related Memories:</span>{" "}
                     {selectedDetail.related_memory_ids.join(", ")}
                   </p>
                 )}

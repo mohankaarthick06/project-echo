@@ -32,6 +32,7 @@ from app.errors import AppError, register_exception_handlers
 from app.evaluation.runner import EvaluationRunner
 from app.models import Document, DocumentIngestion, MemoryRecord
 from app.schemas import ApiResponse, ErrorResponse, Health
+from app.services.adaption_ai import AdaptionService
 from app.services.audio import AudioTranscriptionService
 from app.services.bm25 import BM25Service
 from app.services.documents import DocumentService
@@ -63,6 +64,7 @@ def _wire_app_state(
     qdrant_client = getattr(vectors, "client", None)
     rag_container = RAGServiceContainer(settings=settings, qdrant_client=qdrant_client)
     llm = LLMService(settings, centralized_service=rag_container.llm_service)
+    adaption = AdaptionService(settings, vectors)
     audio = AudioTranscriptionService(settings)
     enterprise = EnterpriseIngestionService(sessions, chunker, embeddings, vectors, bm25)
     retrieval = HybridRetrievalService(
@@ -87,6 +89,7 @@ def _wire_app_state(
     app.state.bm25 = bm25
     app.state.rag_container = rag_container
     app.state.llm = llm
+    app.state.adaption = adaption
     app.state.audio = audio
     app.state.enterprise = enterprise
     app.state.retrieval = retrieval

@@ -117,6 +117,7 @@ class RAGPipeline:
             top_k=hybrid_k,
             knowledge_types=request.knowledge_types,
             extra_queries=expanded_queries,
+            **({"document_ids": request.document_ids} if request.document_ids else {}),
         )
 
         # Defense-in-depth tenant isolation before any reranking or LLM exposure
@@ -125,6 +126,7 @@ class RAGPipeline:
             for chunk in candidates
             if chunk.organization_id == request.organization_id
             and chunk.project_id == request.project_id
+            and (not request.document_ids or chunk.document_id in request.document_ids)
         ]
 
         if not candidates:
@@ -199,6 +201,7 @@ class RAGPipeline:
             project_id=request.project_id,
             role="user",
             content=request.query.strip(),
+            document_ids=request.document_ids,
         )
         self._conversations.append_turn(
             conversation_id=conversation.conversation_id,
@@ -242,6 +245,7 @@ class RAGPipeline:
             project_id=request.project_id,
             role="user",
             content=request.query.strip(),
+            document_ids=request.document_ids,
         )
         self._conversations.append_turn(
             conversation_id=conversation_id,

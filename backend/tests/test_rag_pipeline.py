@@ -61,8 +61,8 @@ class _FakeSemanticRetriever:
     def is_available(self) -> bool:
         return True
 
-    def retrieve(self, query, organization_id, project_id, top_k=10, knowledge_types=None):
-        chunks = self._repo.list_chunks(organization_id, project_id, knowledge_types)
+    def retrieve(self, query, organization_id, project_id, top_k=10, knowledge_types=None, document_ids=None):
+        chunks = self._repo.list_chunks(organization_id, project_id, knowledge_types, document_ids)
         results = []
         for idx, c in enumerate(chunks[:top_k]):
             item = c.model_copy(deep=True)
@@ -224,3 +224,27 @@ def test_fastapi_rag_endpoints_and_conversation_isolation(chunk_repo: InMemoryCh
     )
     assert allowed.status_code == 200
     assert len(allowed.json()["turns"]) == 2
+
+
+def test_attached_documents_limit_rag_evidence_to_indexed_documents_in_scope(
+    chunk_repo: InMemoryChunkRepository,
+) -> None:
+    pipeline, llm, _ = _build_pipeline(chunk_repo)
+    query = {
+        "query": "How did we fix connection pool exhaustion?",
+        "organization_id": "org_alpha",
+        "project_id": "proj_1",
+        "enable_query_rewriting": False,
+        "enable_query_expansion": False,
+        "enable_compression": False,
+    }
+    response = pipeline.run(RAGQueryRequest(**query, document_ids=["doc_002", "doc_901"]))
+    assert {citation.document_id for citation in response.citations} == {"doc_002"}
+    assert "doc_001" not in llm.calls[-1]["variables"]["context"]
+    assert "doc_901" not in llm.calls[-1]["variables"]["context"]
+    history = pipeline.conversation_store.get(response.conversation_id, "org_alpha", "proj_1")
+    assert history.turns[0].document_ids == ["doc_002", "doc_901"]
+
+    unavailable = pipeline.run(RAGQueryRequest(**query, document_ids=["doc_901"]))
+    assert unavailable.insufficient_evidence
+    assert unavailable.citations == []

@@ -17,6 +17,7 @@ export async function searchDiscovery({ organizationId, projectId, text, princip
   return res.data?.data || { recommendations: [], unavailable_enrichments: [] };
 }
 
+/** @param {{ organizationId: string, projectId: string, limit?: number, cursor?: string | null, principalId?: string | null }} scope */
 export async function listNotifications({
   organizationId,
   projectId,
@@ -38,6 +39,7 @@ export async function listNotifications({
   return res.data?.data || { items: [], next_cursor: null };
 }
 
+/** @param {{ notificationId: string, organizationId: string, projectId: string, principalId?: string | null }} scope */
 export async function markNotificationRead({
   notificationId,
   organizationId,
@@ -53,6 +55,15 @@ export async function markNotificationRead({
       headers,
     }
   );
+  return res.data?.data;
+}
+
+/** @param {{ notificationId: string, organizationId: string, projectId: string, principalId: string }} scope */
+export async function getDiscoveryNotification({ notificationId, organizationId, projectId, principalId }) {
+  const res = await apiClient.get(`/api/v1/discovery/notifications/${encodeURIComponent(notificationId)}`, {
+    params: { organization_id: organizationId, project_id: projectId },
+    headers: { "X-Principal-ID": principalId },
+  });
   return res.data?.data;
 }
 
