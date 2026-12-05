@@ -70,7 +70,12 @@ def _invoke(operation: Callable[[], T]) -> Envelope[T] | JSONResponse:
     except DiscoveryAccessDenied:
         return _error(403, "discovery_forbidden", "Access to this discovery scope is denied.")
     except DiscoveryUnavailable as exc:
-        return _error(503, exc.code, "A required discovery dependency is unavailable.")
+        msg = (
+            str(exc)
+            if exc.code == "llm_not_configured"
+            else "A required discovery dependency is unavailable."
+        )
+        return _error(503, exc.code, msg)
     except NotificationStorageUnavailable:
         return _error(503, "notification_storage_unavailable", "Notification storage is unavailable.")
 

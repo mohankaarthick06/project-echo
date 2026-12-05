@@ -15,9 +15,22 @@ from app.api.rag import RAGServiceContainer, router as rag_router
 from app.api_v2 import router as v2_router
 from app.config import Settings
 from app.db import Base, make_sessions
+from app.discovery.api import create_router as create_discovery_router
+from app.discovery.dev_auth import DatabaseScopeAuthorization, dev_authenticate
+from app.discovery.events import ProactiveDiscovery
+from app.discovery.integration import (
+    Member2Retrieval,
+    Member3Memory,
+    UploadedDocumentSources,
+    verify_notification_sources,
+)
+from app.discovery.notifications import InMemoryNotificationStore
+from app.discovery.postgres_notifications import PostgresNotificationStore
+from app.discovery.providers import AdaptionExplanation, KeywordIssueUnderstanding
+from app.discovery.service import DiscoveryService
 from app.errors import AppError, register_exception_handlers
 from app.evaluation.runner import EvaluationRunner
-from app.models import DocumentIngestion
+from app.models import Document, DocumentIngestion, MemoryRecord
 from app.schemas import ApiResponse, ErrorResponse, Health
 from app.services.audio import AudioTranscriptionService
 from app.services.bm25 import BM25Service
@@ -81,6 +94,46 @@ def _wire_app_state(
     app.state.meetings = meetings
     app.state.evaluator = evaluator
 
+    auth_provider = DatabaseScopeAuthorization(sessions)
+    sources = UploadedDocumentSources(
+        sessions=sessions,
+        document_model=Document,
+        ingestion_model=DocumentIngestion,
+        parser=ingestion.parser,
+        chunker=ingestion.chunker,
+        can_read_document=auth_provider.can_read_document,
+    )
+    discovery_retrieval = Member2Retrieval(
+        rag_container=rag_container,
+        ingestion_collection=settings.qdrant_collection,
+        sources=sources,
+        memory=Member3Memory(sessions=sessions, memory_model=MemoryRecord),
+    )
+    is_postgres = sessions.kw["bind"].dialect.name == "postgresql"
+    notification_store = (
+        PostgresNotificationStore(sessions, Base.metadata)
+        if is_postgres
+        else InMemoryNotificationStore()
+    )
+    discovery_service = DiscoveryService(
+        mode="real" if is_postgres else "fixture",
+        retrieval=discovery_retrieval,
+        authorization=auth_provider,
+        understanding=KeywordIssueUnderstanding(),
+        explanation=AdaptionExplanation(rag_container.llm_service),
+    )
+    proactive_discovery = ProactiveDiscovery(
+        discovery_service,
+        notification_store,
+        verify_sources=(
+            (lambda access, notice: verify_notification_sources(sources, access, notice))
+            if is_postgres
+            else None
+        ),
+    )
+    app.state.proactive_discovery = proactive_discovery
+    return proactive_discovery
+
 
 def create_app(
     settings: Settings | None = None,
@@ -96,13 +149,12 @@ def create_app(
         bm25 = BM25Service()
         if ingestion is not None:
             ingestion.bm25 = bm25
-            _wire_app_state(app, settings, ingestion, bm25)
+            proactive = _wire_app_state(app, settings, ingestion, bm25)
+            _discovery_holder["proactive"] = proactive
             yield
             return
 
         sessions = make_sessions(settings.resolved_database_url())
-        if settings.local_mode:
-            Base.metadata.create_all(sessions.kw["bind"])
         try:
             vectors = QdrantService.from_settings(settings)
             embeddings = EmbeddingService(
@@ -119,7 +171,10 @@ def create_app(
                 vectors,
                 bm25=bm25,
             )
-            _wire_app_state(app, settings, ing, bm25)
+            proactive = _wire_app_state(app, settings, ing, bm25)
+            if settings.local_mode:
+                Base.metadata.create_all(sessions.kw["bind"])
+            _discovery_holder["proactive"] = proactive
             try:
                 yield
             finally:
@@ -127,6 +182,26 @@ def create_app(
                     vectors.client.close()
         finally:
             sessions.kw["bind"].dispose()
+
+    _discovery_holder: dict[str, ProactiveDiscovery | None] = {"proactive": None}
+
+    class _LazyProactiveProxy:
+        @property
+        def discovery(self):
+            assert _discovery_holder["proactive"] is not None
+            return _discovery_holder["proactive"].discovery
+
+        def notification_page(self, *args, **kwargs):
+            assert _discovery_holder["proactive"] is not None
+            return _discovery_holder["proactive"].notification_page(*args, **kwargs)
+
+        def get_notification(self, *args, **kwargs):
+            assert _discovery_holder["proactive"] is not None
+            return _discovery_holder["proactive"].get_notification(*args, **kwargs)
+
+        def mark_read(self, *args, **kwargs):
+            assert _discovery_holder["proactive"] is not None
+            return _discovery_holder["proactive"].mark_read(*args, **kwargs)
 
     app = FastAPI(
         title="TRIVORA / Project Echo API",
@@ -149,6 +224,7 @@ def create_app(
     app.include_router(rag_router, prefix=settings.API_V1_PREFIX)
     app.include_router(memory_router)
     app.include_router(intelligence_router)
+    app.include_router(create_discovery_router(_LazyProactiveProxy(), dev_authenticate))
 
     @app.get("/health", tags=["health"])
     def live() -> ApiResponse[Health]:

@@ -38,7 +38,7 @@ _EXTRACTION_PROMPT = ChatPromptTemplate.from_messages(
             "Return ONLY a JSON array of objects with keys: memory_type, content, "
             "timestamp, confidence, reasoning, entities. memory_type must be one of: "
             "decision, discussion, event, project_update, problem, solution, action_item, "
-            "lesson_learned. entities is an array of {entity_type, name}. Do not infer unstated facts.",
+            "lesson_learned. entities is an array of {{entity_type, name}}. Do not infer unstated facts.",
         ),
         ("human", "Source:\n{source_text}"),
     ]
