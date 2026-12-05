@@ -1,0 +1,32 @@
+[
+  {
+    "chunk_id": "d962520d-674a-589f-b068-b7ada7194ff3",
+    "document_id": "285829fe-d159-44d1-b519-bbbc642b5dc0",
+    "organization_id": "org_demo",
+    "project_id": "project_echo",
+    "content": "The commissioning test recorded outlet pressure and flow rate at three valve settings.",
+    "page_number": 5,
+    "source_name": "commissioning-report.pdf",
+    "knowledge_type": "technical_report"
+  },
+  {
+    "chunk_id": "2cca3836-524a-58e5-9d6a-6e66c04c6fc1",
+    "document_id": "67d96cca-0bdd-4ffd-ba99-78b248ecf89d",
+    "organization_id": "org_demo",
+    "project_id": "project_echo",
+    "content": "Verify the pressure sensor calibration before repeating the dry run.",
+    "page_number": null,
+    "source_name": "maintenance-procedure.docx",
+    "knowledge_type": "procedure"
+  },
+  {
+    "chunk_id": "7c36c271-3ee3-55a2-b342-1d64ba38f4f0",
+    "document_id": "dfe230fe-4b5a-4933-b0ab-288c35f29cef",
+    "organization_id": "org_demo",
+    "project_id": "project_echo",
+    "content": "The operations team will review the calibration logs at the next handover.",
+    "page_number": 3,
+    "source_name": "handover.pptx",
+    "knowledge_type": "presentation"
+  }
+]
