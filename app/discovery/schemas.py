@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 ScopeId = Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 NonBlankText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 SourceIdentifier = Annotated[str, StringConstraints(pattern=r"\S")]
-NormalizedScore = Annotated[float, Field(ge=0, le=1)]
+NormalizedScore = Annotated[float, Field(ge=0, le=1, strict=True, allow_inf_nan=False)]
 PageNumber = Annotated[int, Field(ge=1, strict=True)]
 
 
@@ -78,6 +78,7 @@ class RankingConfig(BaseModel):
     solution_weight: float = Field(default=0.15, ge=0, allow_inf_nan=False)
     retrieval_weight: float = Field(default=0.25, ge=0, allow_inf_nan=False)
     graph_weight: float = Field(default=0.10, ge=0, allow_inf_nan=False)
-    min_topic_similarity: NormalizedScore = 0.20
+    min_topic_similarity: NormalizedScore = 0.60
     min_relevance: NormalizedScore = 0.35
     max_recommendations: int = Field(default=5, ge=1)
+    max_candidates: int = Field(default=100, ge=1)

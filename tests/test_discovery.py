@@ -1,4 +1,6 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
+from itertools import permutations
 from unittest.mock import Mock
 
 import pytest
@@ -300,3 +302,148 @@ def test_unavailable_real_retrieval_cannot_be_reported_as_no_matches():
         service.discover(ISSUE, ACCESS)
 
     assert explanation.candidates == []
+
+
+@pytest.mark.parametrize("response", [{"results": []}, "[]", b"[]", 12])
+def test_invalid_retrieval_envelopes_fail_explicitly(response):
+    retrieval = Mock()
+    retrieval.retrieve.return_value = response
+    with pytest.raises(DiscoveryUnavailable, match="invalid candidate list"):
+        fixture_service(retrieval=retrieval).discover(ISSUE, ACCESS)
+
+
+@pytest.mark.parametrize("field,score", [
+    ("retrieval_relevance", True), ("retrieval_relevance", "0.9"), ("retrieval_relevance", float("nan")),
+    ("graph_relevance", float("inf")), ("graph_relevance", -0.1), ("graph_relevance", 1.1),
+])
+def test_invalid_scores_cannot_reach_explanation(field, score):
+    invalid = ATLAS_RECORD.model_copy(update={field: score})
+    explanation = RecordingExplanation()
+    result = fixture_service((invalid, ATLAS_RECORD), explanation=explanation).discover(ISSUE, ACCESS)
+    assert len(result.recommendations) == 1
+    assert explanation.candidates == [ATLAS_RECORD]
+
+
+def test_large_finite_ranking_weights_keep_scores_finite():
+    complete = ATLAS_RECORD.model_copy(update={"historical_issue": ISSUE.text, "documented_solution": None})
+    ranking = RankingConfig(problem_weight=1e308, retrieval_weight=1e308)
+    (result,) = fixture_service((complete,), ranking=ranking).discover(ISSUE, ACCESS).recommendations
+    assert result.relevance_score == pytest.approx(0.92)
+
+
+def test_conflicting_citation_metadata_is_withheld_even_when_candidates_are_reordered():
+    conflicting = ATLAS_RECORD.model_copy(update={"citations": (ATLAS_SOURCE.model_copy(update={"page_number": None}),)})
+    alternate = ATLAS_RECORD.model_copy(update={"citations": (ATLAS_SOURCE.model_copy(update={"chunk_id": "verified"}),)})
+    for order in permutations((ATLAS_RECORD, conflicting, alternate)):
+        explanation = RecordingExplanation()
+        (result,) = fixture_service(order, explanation=explanation).discover(ISSUE, ACCESS).recommendations
+        assert result.citations == alternate.citations
+        assert explanation.candidates == [alternate]
+
+
+def test_citation_from_ungranted_project_cannot_hide_in_an_authorized_candidate():
+    restricted = ATLAS_SOURCE.model_copy(update={"scope": RESTRICTED})
+    attack = ATLAS_RECORD.model_copy(update={"citations": (ATLAS_SOURCE, restricted)})
+    explanation = RecordingExplanation()
+    result = fixture_service((attack,), explanation=explanation).discover(ISSUE, ACCESS)
+    assert result.recommendations == ()
+    assert explanation.candidates == []
+
+
+def test_identity_cannot_be_supplied_by_issue_input_or_requested_scope():
+    with pytest.raises(ValidationError):
+        CurrentIssue.model_validate({**ISSUE.model_dump(), "principal_id": ACCESS.principal_id})
+
+    retrieval = RecordingRetrieval((ATLAS_RECORD,))
+    with pytest.raises(DiscoveryAccessDenied):
+        fixture_service(retrieval=retrieval).discover(ISSUE, AccessContext(principal_id="unknown"))
+    assert retrieval.requested_scopes == []
+
+
+def test_malformed_grants_fail_closed_even_when_the_requested_scope_is_present():
+    authorization = Mock()
+    malformed = Scope.model_construct(organization_id="echo_labs", project_id="")
+    authorization.allowed_scopes.return_value = frozenset({ORION, ATLAS, malformed})
+    retrieval = RecordingRetrieval((ATLAS_RECORD,))
+    with pytest.raises(DiscoveryUnavailable, match="invalid scopes"):
+        fixture_service(retrieval=retrieval, authorization=authorization).discover(ISSUE, ACCESS)
+    assert retrieval.requested_scopes == []
+
+
+def test_oversized_candidate_batch_reads_only_limit_plus_one():
+    class OversizedBatch(Sequence):
+        def __init__(self):
+            self.reads = []
+
+        def __len__(self):
+            return 10_000
+
+        def __getitem__(self, index):
+            self.reads.append(index)
+            return ATLAS_RECORD
+
+    batch = OversizedBatch()
+    retrieval = Mock()
+    retrieval.retrieve.return_value = batch
+    explanation = RecordingExplanation()
+    service = fixture_service(retrieval=retrieval, explanation=explanation, ranking=RankingConfig(max_candidates=2))
+    with pytest.raises(DiscoveryUnavailable, match="exceeded the candidate limit"):
+        service.discover(ISSUE, ACCESS)
+    assert batch.reads == [0, 1, 2]
+    assert explanation.candidates == []
+
+
+def test_exact_candidate_limit_is_accepted_and_ranking_is_order_independent():
+    records = tuple(
+        ATLAS_RECORD.model_copy(update={
+            "historical_issue": f"{ISSUE.text} Incident {index}.",
+            "citations": (ATLAS_SOURCE.model_copy(update={"chunk_id": f"incident-{index}"}),),
+        })
+        for index in range(3)
+    )
+    config = RankingConfig(max_candidates=3, max_recommendations=2)
+    baseline = fixture_service(records, ranking=config).discover(ISSUE, ACCESS)
+    assert len(baseline.recommendations) == 2
+    for order in permutations(records):
+        assert fixture_service(order, ranking=config).discover(ISSUE, ACCESS) == baseline
+
+
+def test_lazy_candidate_read_failure_is_reported_as_retrieval_failure():
+    class BrokenBatch(Sequence):
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            raise TimeoutError("stream stopped")
+
+    retrieval = Mock()
+    retrieval.retrieve.return_value = BrokenBatch()
+    with pytest.raises(DiscoveryUnavailable, match="retrieval provider failed"):
+        fixture_service(retrieval=retrieval).discover(ISSUE, ACCESS)
+
+
+@pytest.mark.parametrize("provider,method", [
+    ("authorization", "allowed_scopes"), ("understanding", "understand"), ("explanation", "explain"),
+])
+def test_provider_exception_is_reported_without_returning_a_recommendation(provider, method):
+    unavailable = Mock()
+    getattr(unavailable, method).side_effect = TimeoutError("internal details")
+    with pytest.raises(DiscoveryUnavailable, match=r"provider failed\.$") as exc:
+        fixture_service((ATLAS_RECORD,), **{provider: unavailable}).discover(ISSUE, ACCESS)
+    assert isinstance(exc.value.__cause__, TimeoutError)
+
+
+def test_duplicate_does_not_discard_the_documented_solution():
+    summary_only = ATLAS_RECORD.model_copy(update={"documented_solution": None, "retrieval_relevance": 1.0})
+    for order in permutations((summary_only, ATLAS_RECORD)):
+        (record,) = fixture_service(order).discover(ISSUE, ACCESS).recommendations
+        assert record.documented_solution == ATLAS_RECORD.documented_solution
+
+
+def test_high_retrieval_score_does_not_rescue_a_different_incident_with_shared_terms():
+    ambiguous = ATLAS_RECORD.model_copy(update={
+        "historical_issue": "PostgreSQL checkout deployment triggered a CDN configuration warning.",
+        "documented_solution": None,
+        "retrieval_relevance": 1.0,
+    })
+    assert fixture_service((ambiguous,)).discover(ISSUE, ACCESS).recommendations == ()

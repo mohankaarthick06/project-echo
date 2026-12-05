@@ -1,6 +1,7 @@
 """Orchestrate scoped retrieval, evidence validation, ranking, and explanation."""
 
 from collections.abc import Callable, Sequence
+from itertools import islice
 from typing import Literal, ParamSpec, TypeVar
 
 from pydantic import ValidationError
@@ -36,6 +37,7 @@ class DiscoveryUnavailable(RuntimeError):
 
 P = ParamSpec("P")
 T = TypeVar("T")
+RankedCandidate = tuple[float, HistoricalCandidate, frozenset[str]]
 
 
 def _call_provider(provider: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
@@ -78,6 +80,10 @@ class DiscoveryService:
         grants = _call_provider("authorization", self.authorization.allowed_scopes, access)
         if not isinstance(grants, frozenset) or not all(isinstance(scope, Scope) for scope in grants):
             raise DiscoveryUnavailable("Discovery authorization provider returned invalid scopes.")
+        try:
+            grants = frozenset(Scope.model_validate(scope) for scope in grants)
+        except ValidationError as exc:
+            raise DiscoveryUnavailable("Discovery authorization provider returned invalid scopes.") from exc
         if issue.scope not in grants:
             raise DiscoveryAccessDenied("Discovery access denied for the requested scope.")
         allowed_scopes = frozenset(scope for scope in grants if scope.organization_id == issue.scope.organization_id)
@@ -89,18 +95,12 @@ class DiscoveryService:
         candidates = _call_provider("retrieval", self.retrieval.retrieve, issue, terms, allowed_scopes)
         if not isinstance(candidates, Sequence) or isinstance(candidates, (str, bytes)):
             raise DiscoveryUnavailable("Discovery retrieval provider returned an invalid candidate list.")
+        batch = _call_provider("retrieval", lambda: tuple(islice(candidates, self.ranking.max_candidates + 1)))
+        if len(batch) > self.ranking.max_candidates:
+            raise DiscoveryUnavailable("Discovery retrieval provider exceeded the candidate limit.")
 
-        ranked: list[tuple[float, HistoricalCandidate, frozenset[str]]] = []
-        for record in candidates:
-            try:
-                candidate = HistoricalCandidate.model_validate(record)
-            except ValidationError:
-                continue
-            if candidate.scope not in allowed_scopes or not candidate.citations:
-                continue
-            if any(citation.scope != candidate.scope for citation in candidate.citations):
-                continue
-
+        ranked: list[RankedCandidate] = []
+        for candidate in self._eligible_candidates(batch, allowed_scopes):
             problem = terms & topic_terms(candidate.historical_issue)
             solution = terms & topic_terms(candidate.documented_solution or "")
             shared_terms = problem | solution
@@ -111,7 +111,32 @@ class DiscoveryService:
                 ranked.append((score, candidate, shared_terms))
 
         ranked.sort(key=lambda item: (-item[0], item[1].documented_solution is None, item[1].model_dump_json()))
-        return DiscoveryResult(recommendations=self._recommend(ranked))
+        unique = self._deduplicate(ranked)
+        return DiscoveryResult(recommendations=tuple(
+            self._recommend(*item) for item in unique[:self.ranking.max_recommendations]
+        ))
+
+    def _eligible_candidates(
+        self, candidates: Sequence[HistoricalCandidate], allowed_scopes: frozenset[Scope]
+    ) -> list[HistoricalCandidate]:
+        eligible = []
+        metadata: dict[tuple[Scope, str, str], SourceCitation] = {}
+        conflicts = set()
+        for record in candidates:
+            try:
+                candidate = HistoricalCandidate.model_validate(record)
+            except ValidationError:
+                continue
+            if candidate.scope not in allowed_scopes or not candidate.citations:
+                continue
+            if any(citation.scope != candidate.scope for citation in candidate.citations):
+                continue
+            eligible.append(candidate)
+            for citation in candidate.citations:
+                key = _citation_key(citation)
+                if metadata.setdefault(key, citation) != citation:
+                    conflicts.add(key)
+        return [record for record in eligible if all(_citation_key(c) not in conflicts for c in record.citations)]
 
     def _relevance(self, candidate: HistoricalCandidate, problem: float, solution: float) -> float:
         weights = self.ranking
@@ -122,36 +147,37 @@ class DiscoveryService:
             (candidate.graph_relevance, weights.graph_weight),
         )
         available = [(score, weight) for score, weight in signals if score is not None and weight > 0]
-        return sum(score * weight for score, weight in available) / sum(weight for _, weight in available)
+        scale = max(weight for _, weight in available)
+        scaled = [(score, weight / scale) for score, weight in available]
+        return sum(score * weight for score, weight in scaled) / sum(weight for _, weight in scaled)
 
-    def _recommend(
-        self, ranked: list[tuple[float, HistoricalCandidate, frozenset[str]]]
-    ) -> tuple[Recommendation, ...]:
+    @staticmethod
+    def _deduplicate(ranked: list[RankedCandidate]) -> list[RankedCandidate]:
         seen_issues: set[tuple[Scope, str]] = set()
         seen_evidence: set[tuple[Scope, str, str]] = set()
-        recommendations = []
-        for score, candidate, shared_terms in ranked:
+        selected = []
+        # Prefer a qualifying record with a documented solution when evidence is repeated.
+        for index in sorted(range(len(ranked)), key=lambda i: ranked[i][1].documented_solution is None):
+            _, candidate, _ = ranked[index]
             issue_key = (candidate.scope, " ".join(candidate.historical_issue.casefold().split()))
-            citations: dict[tuple[Scope, str, str], SourceCitation] = {}
-            for citation in candidate.citations:
-                citations.setdefault(_citation_key(citation), citation)
-            if issue_key in seen_issues or not (citations.keys() - seen_evidence):
+            evidence = {_citation_key(citation) for citation in candidate.citations}
+            if issue_key in seen_issues or not (evidence - seen_evidence):
                 continue
-
-            explanation = _call_provider("explanation", self.explanation.explain, candidate, shared_terms)
-            if not isinstance(explanation, str) or not explanation.strip():
-                raise DiscoveryUnavailable("Discovery explanation provider returned no explanation.")
-            recommendations.append(Recommendation(
-                scope=candidate.scope,
-                historical_issue=candidate.historical_issue,
-                documented_solution=candidate.documented_solution,
-                citations=tuple(citations.values()),
-                timestamp=candidate.timestamp,
-                relevance_score=score,
-                explanation=explanation,
-            ))
             seen_issues.add(issue_key)
-            seen_evidence.update(citations)
-            if len(recommendations) == self.ranking.max_recommendations:
-                break
-        return tuple(recommendations)
+            seen_evidence.update(evidence)
+            selected.append(index)
+        return [ranked[index] for index in sorted(selected)]
+
+    def _recommend(self, score: float, candidate: HistoricalCandidate, shared_terms: frozenset[str]) -> Recommendation:
+        explanation = _call_provider("explanation", self.explanation.explain, candidate, shared_terms)
+        if not isinstance(explanation, str) or not explanation.strip():
+            raise DiscoveryUnavailable("Discovery explanation provider returned no explanation.")
+        return Recommendation(
+            scope=candidate.scope,
+            historical_issue=candidate.historical_issue,
+            documented_solution=candidate.documented_solution,
+            citations=tuple(dict.fromkeys(candidate.citations)),
+            timestamp=candidate.timestamp,
+            relevance_score=score,
+            explanation=explanation,
+        )

@@ -11,7 +11,7 @@ class HistoricalRetrieval(Protocol):
     def retrieve(
         self, issue: CurrentIssue, terms: frozenset[str], allowed_scopes: frozenset[Scope]
     ) -> Sequence[HistoricalCandidate]:
-        """Return scoped evidence with optional adapter-normalized scores on [0, 1]."""
+        """Return a bounded batch of scoped evidence and optional normalized scores on [0, 1]."""
         ...
 
 
