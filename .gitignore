@@ -1,8 +1,38 @@
-.env
-.venv/
+# Python
 __pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Node / Frontend
+node_modules/
+
+# Testing & caches
 .pytest_cache/
 .pytest_tmp/
 .test-runtime/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Generated local data & SQLite databases
 data/
 reports/
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
