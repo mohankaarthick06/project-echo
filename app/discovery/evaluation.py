@@ -1,4 +1,4 @@
-"""Run with python -m app.discovery.evaluation [--repeats N] [--holdout]."""
+"""Run with python -m app.discovery.evaluation [--repeats N] [--holdout | --independent]."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ from time import perf_counter_ns
 
 from .evaluation_cases import CASES, Case, Record
 from .holdout_cases import CASES as HOLDOUT_CASES
+from .independent_cases import CASES as INDEPENDENT_CASES
 from .providers import EvidenceExplanation, FixtureAuthorization, FixtureRetrieval, KeywordIssueUnderstanding
 from .schemas import AccessContext, CurrentIssue, DiscoveryResult, HistoricalCandidate, Scope, SourceCitation
 from .service import DiscoveryService
@@ -196,12 +197,16 @@ def run_evaluation(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=10, help="Discover calls per scenario for latency sampling.")
-    parser.add_argument("--holdout", action="store_true", help="Run the separate synthetic paraphrase cases.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--holdout", action="store_true", help="Run the Phase 7.4 synthetic paraphrases.")
+    selection.add_argument("--independent", action="store_true", help="Run the backend handoff synthetic cases.")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     if args.holdout:
         report = run_evaluation(HOLDOUT_CASES, repeats=args.repeats, dataset_label="Synthetic paraphrase holdout")
+    elif args.independent:
+        report = run_evaluation(INDEPENDENT_CASES, repeats=args.repeats, dataset_label="Independent backend handoff fixtures")
     else:
         report = run_evaluation(repeats=args.repeats)
     print(json.dumps(report, indent=2))

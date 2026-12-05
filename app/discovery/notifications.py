@@ -10,7 +10,7 @@ from typing import Annotated, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .schemas import NonBlankText, NormalizedScore, Recommendation, Scope, SourceCitation, SourceIdentifier
+from .schemas import NonBlankText, NormalizedScore, Recommendation, RecommendationKind, Scope, SourceCitation, SourceIdentifier
 
 
 def _digest(value: tuple) -> str:
@@ -36,6 +36,7 @@ class Notification(BaseModel):
     relevance_score: NormalizedScore
     created_at: datetime
     read: bool = False
+    kind: RecommendationKind = "historical_incident"
 
     def evidence_keys(self) -> frozenset[tuple[str, str, str, str]]:
         return _evidence_keys(self.citations)
@@ -58,6 +59,7 @@ class Notification(BaseModel):
             documented_solution=recommendation.documented_solution,
             relevance_score=recommendation.relevance_score,
             created_at=datetime.now(UTC),
+            kind=recommendation.kind,
         )
 
 
@@ -72,7 +74,9 @@ class NotificationStore(Protocol):
         """Atomically enforce evidence uniqueness and the quota for this recipient and event."""
         ...
 
-    def list_for_recipient(self, scope: Scope, recipient_id: str) -> Sequence[Notification]: ...
+    def list_for_recipient(
+        self, scope: Scope, recipient_id: str, *, after: str | None = None, limit: int | None = None,
+    ) -> Sequence[Notification]: ...
 
     def get_for_recipient(self, scope: Scope, recipient_id: str, notification_id: str) -> Notification | None: ...
 
@@ -102,9 +106,15 @@ class InMemoryNotificationStore:
             existing_ids.add(notification.id)
         return InsertOutcome.CREATED
 
-    def list_for_recipient(self, scope: Scope, recipient_id: str) -> Sequence[Notification]:
+    def list_for_recipient(
+        self, scope: Scope, recipient_id: str, *, after: str | None = None, limit: int | None = None,
+    ) -> Sequence[Notification]:
         with self._lock:
-            return tuple(self._records.get((scope, recipient_id), {}).values())
+            records = self._records.get((scope, recipient_id), {})
+            if after is None and limit is None:
+                return tuple(records.values())
+            ids = [identifier for identifier in sorted(records) if after is None or identifier > after]
+            return tuple(records[identifier] for identifier in ids[:limit])
 
     def get_for_recipient(self, scope: Scope, recipient_id: str, notification_id: str) -> Notification | None:
         with self._lock:

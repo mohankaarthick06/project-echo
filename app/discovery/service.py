@@ -8,11 +8,13 @@ from pydantic import ValidationError
 
 from .providers import (
     Authorization,
+    CallerScopedRetrieval,
     FixtureAuthorization,
     FixtureRetrieval,
     HistoricalRetrieval,
     IssueUnderstanding,
     RecommendationExplanation,
+    RetrievalBatch,
     topic_terms,
 )
 from .schemas import (
@@ -34,6 +36,10 @@ class DiscoveryAccessDenied(PermissionError):
 class DiscoveryUnavailable(RuntimeError):
     """A required discovery dependency is missing or failed."""
 
+    def __init__(self, message: str, *, code: str = "discovery_unavailable"):
+        super().__init__(message)
+        self.code = code
+
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -43,6 +49,8 @@ RankedCandidate = tuple[float, HistoricalCandidate, frozenset[str]]
 def _call_provider(provider: str, operation: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     try:
         return operation(*args, **kwargs)
+    except DiscoveryUnavailable:
+        raise
     except Exception as exc:
         raise DiscoveryUnavailable(f"Discovery {provider} provider failed.") from exc
 
@@ -56,7 +64,7 @@ class DiscoveryService:
         self,
         *,
         mode: Literal["fixture", "real"],
-        retrieval: HistoricalRetrieval | None = None,
+        retrieval: HistoricalRetrieval | CallerScopedRetrieval | None = None,
         authorization: Authorization | None = None,
         understanding: IssueUnderstanding | None = None,
         explanation: RecommendationExplanation | None = None,
@@ -103,9 +111,21 @@ class DiscoveryService:
             raise DiscoveryUnavailable("Discovery issue understanding provider returned invalid terms.")
         if not terms:
             return DiscoveryResult(recommendations=())
-        candidates = _call_provider("retrieval", self.retrieval.retrieve, issue, terms, allowed_scopes)
+        rejected_evidence = 0
+        unavailable_enrichments = ()
+        if isinstance(self.retrieval, CallerScopedRetrieval):
+            response = _call_provider("retrieval", self.retrieval.retrieve_for_caller, issue, allowed_scopes, access)
+            if not isinstance(response, RetrievalBatch):
+                raise DiscoveryUnavailable("Discovery retrieval provider returned an invalid adapter batch.")
+            candidates = response.candidates
+            rejected_evidence = response.rejected_evidence
+            unavailable_enrichments = response.unavailable_enrichments
+        else:
+            candidates = _call_provider("retrieval", self.retrieval.retrieve, issue, terms, allowed_scopes)
         if not isinstance(candidates, Sequence) or isinstance(candidates, (str, bytes)):
             raise DiscoveryUnavailable("Discovery retrieval provider returned an invalid candidate list.")
+        if self.mode == "real" and not isinstance(self.retrieval, CallerScopedRetrieval):
+            raise DiscoveryUnavailable("Real retrieval requires canonical source verification.", code="source_unavailable")
         batch = _call_provider("retrieval", lambda: tuple(islice(candidates, self.ranking.max_candidates + 1)))
         if len(batch) > self.ranking.max_candidates:
             raise DiscoveryUnavailable("Discovery retrieval provider exceeded the candidate limit.")
@@ -121,11 +141,16 @@ class DiscoveryService:
             if score >= self.ranking.min_relevance:
                 ranked.append((score, candidate, shared_terms))
 
-        ranked.sort(key=lambda item: (-item[0], item[1].documented_solution is None, item[1].model_dump_json()))
-        unique = self._deduplicate(ranked)
-        return DiscoveryResult(recommendations=tuple(
-            self._recommend(*item) for item in unique[:self.ranking.max_recommendations]
+        ranked.sort(key=lambda item: (
+            -item[0], item[1].documented_solution is None,
+            item[1].retrieval_position or float("inf"), item[1].model_dump_json(),
         ))
+        unique = self._deduplicate(ranked)
+        return DiscoveryResult(
+            recommendations=tuple(self._recommend(*item) for item in unique[:self.ranking.max_recommendations]),
+            rejected_evidence=rejected_evidence,
+            unavailable_enrichments=unavailable_enrichments,
+        )
 
     def _eligible_candidates(
         self, candidates: Sequence[HistoricalCandidate], allowed_scopes: frozenset[Scope]
@@ -191,4 +216,5 @@ class DiscoveryService:
             timestamp=candidate.timestamp,
             relevance_score=score,
             explanation=explanation,
+            kind="documented_solution" if candidate.documented_solution is not None else candidate.kind,
         )

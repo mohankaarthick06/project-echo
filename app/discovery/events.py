@@ -14,7 +14,7 @@ source permissions before notification content is returned. If the real system
 has document-level access rules, apply them alongside the project grants.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -52,13 +52,17 @@ class ProactiveConfig(BaseModel):
 class ProcessingResult(BaseModel):
     status: Literal[
         "processed", "no_match", "not_eligible", "unsupported_event", "invalid_event", "insufficient_content",
-        "unauthorized", "retryable_failure",
+        "unauthorized", "invalid_evidence", "retryable_failure",
     ]
     event_id: str | None = None
     created_ids: tuple[str, ...] = ()
     duplicate_count: int = 0
     limit_reached: bool = False
-    error_code: Literal["authorization_unavailable", "discovery_unavailable", "notification_storage_unavailable"] | None = None
+    unavailable_enrichments: tuple[str, ...] = ()
+    error_code: Literal[
+        "authorization_unavailable", "discovery_unavailable", "retrieval_unavailable", "source_unavailable",
+        "notification_storage_unavailable",
+    ] | None = None
 
 
 class NotificationStorageUnavailable(RuntimeError):
@@ -68,12 +72,16 @@ class NotificationStorageUnavailable(RuntimeError):
 class ProactiveDiscovery:
     def __init__(
         self, discovery: DiscoveryService, store: NotificationStore, *, config: ProactiveConfig = ProactiveConfig(),
+        verify_sources: Callable[[AccessContext, Notification], bool] | None = None,
     ):
         if discovery.mode == "real" and isinstance(store, InMemoryNotificationStore):
             raise NotificationStorageUnavailable("Real discovery requires a non-fixture notification store.")
+        if discovery.mode == "real" and verify_sources is None:
+            raise DiscoveryUnavailable("Real notifications require canonical source revalidation.", code="source_unavailable")
         self.discovery = discovery
         self.store = store
         self.config = config
+        self.verify_sources = verify_sources
 
     def process(self, payload: ActivityEvent | Mapping[str, object], access: AccessContext) -> ProcessingResult:
         try:
@@ -92,14 +100,16 @@ class ProactiveDiscovery:
             error_code = "discovery_unavailable"
             result = self.discovery.discover(CurrentIssue(scope=event.scope, text=event.content), access)
             if not result.recommendations:
-                return ProcessingResult(status="no_match", event_id=event.event_id)
+                status = "invalid_evidence" if result.rejected_evidence else "no_match"
+                return ProcessingResult(status=status, event_id=event.event_id, unavailable_enrichments=result.unavailable_enrichments)
 
             error_code = "authorization_unavailable"
             scopes = self.discovery.authorized_scopes(event.scope, access)
         except DiscoveryAccessDenied:
             return ProcessingResult(status="unauthorized", event_id=event.event_id)
-        except DiscoveryUnavailable:
-            return ProcessingResult(status="retryable_failure", event_id=event.event_id, error_code=error_code)
+        except DiscoveryUnavailable as exc:
+            code = exc.code if exc.code in ("source_unavailable", "retrieval_unavailable", "authorization_unavailable") else error_code
+            return ProcessingResult(status="retryable_failure", event_id=event.event_id, error_code=code)
 
         created_ids: list[str] = []
         duplicate_count = 0
@@ -114,6 +124,14 @@ class ProactiveDiscovery:
             notification = Notification.from_recommendation(
                 event_id=event.event_id, scope=event.scope, recipient_id=access.principal_id, recommendation=recommendation,
             )
+            try:
+                if not self._visible(notification, event.scope, access, scopes):
+                    continue
+            except Exception:
+                return ProcessingResult(
+                    status="retryable_failure", event_id=event.event_id, created_ids=tuple(created_ids),
+                    duplicate_count=duplicate_count, error_code="source_unavailable",
+                )
             try:
                 outcome = self.store.insert(notification, event_limit=self.config.max_notifications)
                 if not isinstance(outcome, InsertOutcome):
@@ -130,12 +148,13 @@ class ProactiveDiscovery:
             else:
                 return ProcessingResult(
                     status="processed", event_id=event.event_id, created_ids=tuple(created_ids),
-                    duplicate_count=duplicate_count, limit_reached=True,
+                    duplicate_count=duplicate_count, limit_reached=True, unavailable_enrichments=result.unavailable_enrichments,
                 )
 
         return ProcessingResult(
             status="processed" if created_ids or duplicate_count else "not_eligible",
             event_id=event.event_id, created_ids=tuple(created_ids), duplicate_count=duplicate_count,
+            unavailable_enrichments=result.unavailable_enrichments,
         )
 
     def list_notifications(self, scope: Scope, access: AccessContext) -> tuple[Notification, ...]:
@@ -143,29 +162,71 @@ class ProactiveDiscovery:
         try:
             return tuple(
                 item for item in self.store.list_for_recipient(scope, access.principal_id)
-                if self._visible(item, scope, access.principal_id, scopes)
+                if self._visible(item, scope, access, scopes)
             )
+        except DiscoveryUnavailable:
+            raise
         except Exception as exc:
             raise NotificationStorageUnavailable("Could not list notifications.") from exc
+
+    def notification_page(
+        self, scope: Scope, access: AccessContext, *, limit: int, after: str | None,
+    ) -> tuple[tuple[Notification, ...], str | None]:
+        if not 1 <= limit <= 50:
+            raise ValueError("Notification limit must be between 1 and 50.")
+        scopes = self.discovery.authorized_scopes(scope, access)
+        visible: list[Notification] = []
+        cursor = after
+        try:
+            while True:
+                batch = self.store.list_for_recipient(scope, access.principal_id, after=cursor, limit=limit + 1)
+                for item in batch:
+                    if cursor is not None and item.id <= cursor:
+                        raise NotificationStorageUnavailable("Notification page did not advance.")
+                    cursor = item.id
+                    if self._visible(item, scope, access, scopes):
+                        visible.append(item)
+                        if len(visible) > limit:
+                            return tuple(visible[:limit]), visible[limit - 1].id
+                if len(batch) < limit + 1:
+                    return tuple(visible), None
+        except DiscoveryUnavailable:
+            raise
+        except Exception as exc:
+            raise NotificationStorageUnavailable("Could not list notifications.") from exc
+
+    def get_notification(self, scope: Scope, access: AccessContext, notification_id: str) -> Notification | None:
+        scopes = self.discovery.authorized_scopes(scope, access)
+        try:
+            item = self.store.get_for_recipient(scope, access.principal_id, notification_id)
+            if item is not None and item.id == notification_id and self._visible(item, scope, access, scopes):
+                return item
+            return None
+        except DiscoveryUnavailable:
+            raise
+        except Exception as exc:
+            raise NotificationStorageUnavailable("Could not retrieve notification.") from exc
 
     def mark_read(self, scope: Scope, access: AccessContext, notification_id: str) -> Notification | None:
         scopes = self.discovery.authorized_scopes(scope, access)
         try:
             item = self.store.get_for_recipient(scope, access.principal_id, notification_id)
-            if item is None or item.id != notification_id or not self._visible(item, scope, access.principal_id, scopes):
+            if item is None or item.id != notification_id or not self._visible(item, scope, access, scopes):
                 return None
             updated = self.store.mark_read(scope, access.principal_id, notification_id)
-            if updated is None or updated.id != notification_id or not self._visible(updated, scope, access.principal_id, scopes):
+            if updated is None or updated.id != notification_id or not self._visible(updated, scope, access, scopes):
                 return None
             return updated
+        except DiscoveryUnavailable:
+            raise
         except Exception as exc:
             raise NotificationStorageUnavailable("Could not mark notification as read.") from exc
 
-    @staticmethod
-    def _visible(item: Notification, scope: Scope, recipient: str, grants: frozenset[Scope]) -> bool:
+    def _visible(self, item: Notification, scope: Scope, access: AccessContext, grants: frozenset[Scope]) -> bool:
         return (
             item.scope == scope
-            and item.recipient_id == recipient
+            and item.recipient_id == access.principal_id
             and bool(item.citations)
             and all(c.scope in grants for c in item.citations)
+            and (self.verify_sources is None or self.verify_sources(access, item) is True)
         )

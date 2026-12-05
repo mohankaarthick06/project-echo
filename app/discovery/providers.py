@@ -2,9 +2,24 @@
 
 import re
 from collections.abc import Mapping, Sequence
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 from .schemas import AccessContext, CurrentIssue, HistoricalCandidate, Scope
+
+
+@dataclass(frozen=True)
+class RetrievalBatch:
+    candidates: tuple[HistoricalCandidate, ...]
+    rejected_evidence: int = 0
+    unavailable_enrichments: tuple[str, ...] = ()
+
+
+@runtime_checkable
+class CallerScopedRetrieval(Protocol):
+    def retrieve_for_caller(
+        self, issue: CurrentIssue, allowed_scopes: frozenset[Scope], access: AccessContext,
+    ) -> RetrievalBatch: ...
 
 
 class HistoricalRetrieval(Protocol):

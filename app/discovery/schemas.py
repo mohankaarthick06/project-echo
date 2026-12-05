@@ -1,7 +1,7 @@
 """Internal discovery models pending the shared API contract."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -11,6 +11,7 @@ NonBlankText = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 SourceIdentifier = Annotated[str, StringConstraints(pattern=r"\S")]
 NormalizedScore = Annotated[float, Field(ge=0, le=1, strict=True, allow_inf_nan=False)]
 PageNumber = Annotated[int, Field(ge=1, strict=True)]
+RecommendationKind = Literal["historical_incident", "documented_solution", "historical_decision", "reusable_lesson"]
 
 
 class Scope(BaseModel):
@@ -55,6 +56,8 @@ class HistoricalCandidate(BaseModel):
     timestamp: datetime | None = None
     retrieval_relevance: NormalizedScore | None = None
     graph_relevance: NormalizedScore | None = None
+    retrieval_position: int | None = Field(default=None, ge=1, strict=True)
+    kind: RecommendationKind = "historical_incident"
 
 
 class Recommendation(BaseModel):
@@ -65,10 +68,13 @@ class Recommendation(BaseModel):
     timestamp: datetime | None
     relevance_score: NormalizedScore
     explanation: NonBlankText
+    kind: RecommendationKind = "historical_incident"
 
 
 class DiscoveryResult(BaseModel):
     recommendations: tuple[Recommendation, ...]
+    rejected_evidence: int = 0
+    unavailable_enrichments: tuple[str, ...] = ()
 
 
 class RankingConfig(BaseModel):
