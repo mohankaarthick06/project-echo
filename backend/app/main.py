@@ -9,6 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
 from app.api.documents import router as documents_router
+from app.api.intelligence import router as intelligence_router
+from app.api.memory import router as memory_router
 from app.api.rag import RAGServiceContainer, router as rag_router
 from app.api_v2 import router as v2_router
 from app.config import Settings
@@ -67,6 +69,7 @@ def _wire_app_state(
     )
 
     app.state.settings = settings
+    app.state.sessions = sessions
     app.state.ingestion = ingestion
     app.state.bm25 = bm25
     app.state.rag_container = rag_container
@@ -130,7 +133,7 @@ def create_app(
         version=settings.APP_VERSION,
         description=(
             "Project Echo AI-Powered Organizational Memory System "
-            "(Ingestion, Adaption RAG & Advanced Retrieval)"
+            "(Ingestion, Adaption RAG, Memory Graph & Discovery)"
         ),
         lifespan=lifespan,
     )
@@ -144,6 +147,8 @@ def create_app(
     app.include_router(documents_router)
     app.include_router(v2_router)
     app.include_router(rag_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(memory_router)
+    app.include_router(intelligence_router)
 
     @app.get("/health", tags=["health"])
     def live() -> ApiResponse[Health]:

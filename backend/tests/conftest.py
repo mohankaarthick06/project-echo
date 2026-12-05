@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Member 1 (ingestion/enterprise/meetings) and Member 2 (RAG/retrieval)."""
+"""Shared pytest fixtures for Member 1, Member 2, and Member 3."""
 
 from io import BytesIO
 from pathlib import Path

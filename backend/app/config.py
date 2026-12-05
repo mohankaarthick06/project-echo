@@ -34,11 +34,12 @@ class Settings(BaseSettings):
     qdrant_collection: str = "echo_chunks"
     vector_backend: Literal["auto", "qdrant", "faiss"] = "auto"
 
-    # Knowledge Graph (Neo4j)
+    # Knowledge Graph (Neo4j) & Memory Extraction
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_username: str = "neo4j"
     neo4j_user: str | None = None
     neo4j_password: str = Field(default="", repr=False)
+    mock_extraction: bool = True
 
     # Mandatory LLM Provider: Adaption
     ADAPTION_API_KEY: str | None = Field(default=None, repr=False)
@@ -83,7 +84,6 @@ class Settings(BaseSettings):
     RAG_ENABLE_COMPRESSION: bool = True
     RAG_MAX_HISTORY_TURNS: int = 6
 
-    # Compatibility aliases for Member 2 & Member 4 modules
     @property
     def QDRANT_URL(self) -> str:
         return self.resolved_qdrant_url()
