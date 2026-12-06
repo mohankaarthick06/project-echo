@@ -29,7 +29,7 @@ export async function queryRag({
     enable_reranking: enableReranking,
     enable_mmr: enableMmr,
     enable_compression: enableCompression,
-  }, { headers: principalId ? { "X-Principal-ID": principalId } : {} });
+  }, { timeout: 180000, headers: principalId ? { "X-Principal-ID": principalId } : {} });
   return res.data;
 }
 

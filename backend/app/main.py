@@ -31,6 +31,7 @@ from app.discovery.service import DiscoveryService
 from app.errors import AppError, register_exception_handlers
 from app.evaluation.runner import EvaluationRunner
 from app.models import Document, DocumentIngestion, MemoryRecord
+from app.rag.embeddings import EmbeddingProvider
 from app.schemas import ApiResponse, ErrorResponse, Health
 from app.services.adaption_ai import AdaptionService
 from app.services.audio import AudioTranscriptionService
@@ -45,7 +46,7 @@ from app.services.parsing import DocumentParser
 from app.services.rag import RAGService
 from app.services.retrieval import HybridRetrievalService
 from app.services.text import TextChunker, TextCleaner
-from app.services.vectors import QdrantService
+from app.services.vectors import LocalFaissVectorStore, QdrantService
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,12 @@ def _wire_app_state(
     chunker = ingestion.chunker
 
     qdrant_client = getattr(vectors, "client", None)
-    rag_container = RAGServiceContainer(settings=settings, qdrant_client=qdrant_client)
+    rag_container = RAGServiceContainer(
+        settings=settings,
+        qdrant_client=qdrant_client,
+        embedding_provider=embeddings if isinstance(embeddings, EmbeddingProvider) else None,
+        local_vector_store=vectors if isinstance(vectors, LocalFaissVectorStore) else None,
+    )
     llm = LLMService(settings, centralized_service=rag_container.llm_service)
     adaption = AdaptionService(settings, vectors)
     audio = AudioTranscriptionService(settings)
@@ -177,6 +183,7 @@ def create_app(
             proactive = _wire_app_state(app, settings, ing, bm25)
             if settings.local_mode:
                 Base.metadata.create_all(sessions.kw["bind"])
+                app.state.enterprise.ensure_scope(settings.default_org_id, settings.default_project_id)
             _discovery_holder["proactive"] = proactive
             try:
                 yield

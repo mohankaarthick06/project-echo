@@ -71,10 +71,12 @@ class RelationshipExtractionService:
                 ))
 
             if memory.memory_type == "solution":
+                issue_id = f"issue:{memory.organization_id}:{memory.project_id}"
+                self.graph.upsert_node(issue_id, "issue", {"project_id": memory.project_id})
                 relationships.append(self.graph.create_relationship(
                     "RESOLVED_BY",
                     "issue",
-                    f"issue:{memory.project_id}",
+                    issue_id,
                     "solution",
                     memory_id,
                     memory.confidence,

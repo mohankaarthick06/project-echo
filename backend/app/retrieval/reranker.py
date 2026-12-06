@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
+from threading import Lock
 from typing import Protocol, runtime_checkable
 
 from app.config import Settings, get_settings
@@ -32,17 +33,19 @@ class BGECrossEncoderReranker:
     def __init__(self, model_name: str = "BAAI/bge-reranker-v2-m3") -> None:
         self._model_name = model_name
         self._model = None
+        self._load_lock = Lock()
 
     @property
     def model_name(self) -> str:
         return self._model_name
 
     def _get_model(self):
-        if self._model is None:
-            from sentence_transformers import CrossEncoder
+        with self._load_lock:
+            if self._model is None:
+                from sentence_transformers import CrossEncoder
 
-            logger.info("Loading cross-encoder reranker model: %s", self._model_name)
-            self._model = CrossEncoder(self._model_name)
+                logger.info("Loading cross-encoder reranker model: %s", self._model_name)
+                self._model = CrossEncoder(self._model_name)
         return self._model
 
     def rerank(

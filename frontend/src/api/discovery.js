@@ -12,7 +12,7 @@ export async function searchDiscovery({ organizationId, projectId, text, princip
       project_id: projectId,
       text,
     },
-    { headers }
+    { headers, timeout: 180000 }
   );
   return res.data?.data || { recommendations: [], unavailable_enrichments: [] };
 }

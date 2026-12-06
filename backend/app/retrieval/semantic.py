@@ -19,6 +19,49 @@ class RetrievalBackendError(RuntimeError):
     """Raised when the vector database backend cannot be reached or fails."""
 
 
+class LocalVectorRetriever:
+    """Use the local ingestion index for both dense queries and the BM25 corpus."""
+
+    def __init__(self, store, embeddings: EmbeddingProvider):
+        self.store = store
+        self.embeddings = embeddings
+
+    def is_available(self):
+        self.store.ping()
+        return True
+
+    def retrieve(self, query, organization_id, project_id, top_k=10, knowledge_types=None, document_ids=None):
+        if not query.strip() or top_k <= 0:
+            return []
+        vector = self.embeddings.embed_query(query)
+        matches = []
+        for document_id in dict.fromkeys(document_ids or [None]):
+            matches.extend(self.store.search(
+                organization_id, project_id, vector, document_id=document_id,
+                knowledge_types=knowledge_types, limit=top_k,
+            ))
+        matches.sort(key=lambda match: match.score, reverse=True)
+        return [
+            RetrievedChunk(**match.chunk.model_dump(), score=match.score,
+                           retrieval_method="semantic", metadata={"indexed": True})
+            for match in matches[:top_k]
+        ]
+
+    def list_chunks(self, organization_id, project_id, knowledge_types=None, document_ids=None):
+        chunks = []
+        for document_id in dict.fromkeys(document_ids or [None]):
+            offset = None
+            while True:
+                page, offset = self.store.list_chunks(
+                    organization_id, project_id, document_id=document_id,
+                    knowledge_types=knowledge_types, offset=offset,
+                )
+                chunks.extend(RetrievedChunk(**chunk.model_dump(), metadata={"indexed": True}) for chunk in page)
+                if offset is None:
+                    break
+        return chunks
+
+
 def build_access_filter(
     organization_id: str,
     project_id: str,

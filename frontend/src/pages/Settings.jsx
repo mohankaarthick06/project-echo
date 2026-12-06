@@ -13,6 +13,7 @@ export default function Settings() {
   const [formPrincipal, setFormPrincipal] = useState(principalId);
   const [health, setHealth] = useState(null);
   const [checking, setChecking] = useState(false);
+  const vectorAvailable = health?.rag?.details?.vector_available ?? health?.rag?.qdrant_available;
 
   const checkHealth = useCallback(async () => {
     setChecking(true);
@@ -54,7 +55,7 @@ export default function Settings() {
             type="text"
             value={formOrg}
             onChange={(e) => setFormOrg(e.target.value)}
-            pattern="^[A-Za-z0-9_-]+$"
+            pattern="[A-Za-z0-9_\-]+" maxLength={64}
             className="echo-input"
             required
           />
@@ -66,7 +67,7 @@ export default function Settings() {
             type="text"
             value={formProject}
             onChange={(e) => setFormProject(e.target.value)}
-            pattern="^[A-Za-z0-9_-]+$"
+            pattern="[A-Za-z0-9_\-]+" maxLength={64}
             className="echo-input"
             required
           />
@@ -161,12 +162,12 @@ export default function Settings() {
             </dd>
           </div>
           <div className="flex items-center justify-between">
-            <dt className="text-slate-600">Qdrant Collection</dt>
+            <dt className="text-slate-600">{health?.rag?.details?.vector_backend === "faiss" ? "Local vector collection" : "Qdrant Collection"}</dt>
             <dd className="font-mono text-slate-800">
               {health?.rag?.details?.qdrant_collection || "echo_chunks"}{" "}
               <StatusBadge
-                status={health?.rag?.qdrant_available ? "ok" : "degraded"}
-                label={health?.rag?.qdrant_available ? "Reachable" : "Unavailable"}
+                status={vectorAvailable ? "ok" : "degraded"}
+                label={vectorAvailable ? "Reachable" : "Unavailable"}
               />
             </dd>
           </div>

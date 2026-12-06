@@ -72,6 +72,14 @@ class EmbeddingService:
                     raise
         self._active_backend = "hash"
 
+    def embed_query(self, text: str) -> list[float]:
+        if not text.strip():
+            raise ValueError("Cannot generate embedding for empty query text.")
+        return self.embed([text.strip()])[0]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.embed(texts)
+
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []

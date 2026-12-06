@@ -92,8 +92,7 @@ class AudioTranscriptionService:
                 start_time=0.0,
                 end_time=duration or 5.0,
                 text=(
-                    f"[Audio ingested: {filename} ({dur_label}). Configure GROQ_API_KEY or install "
-                    "faster-whisper for live speech-to-text decoding.]"
+                    f"[Audio ingested: {filename} ({dur_label}). Speech transcription was unavailable.]"
                 ),
             )
         ]
@@ -103,10 +102,10 @@ class AudioTranscriptionService:
         from faster_whisper import WhisperModel
 
         model = WhisperModel(self.settings.whisper_model, device="cpu", compute_type="int8")
-        with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=True) as tmp:
-            tmp.write(audio_bytes)
-            tmp.flush()
-            fw_segments, info = model.transcribe(tmp.name, vad_filter=True)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"recording.{ext}"
+            path.write_bytes(audio_bytes)
+            fw_segments, info = model.transcribe(str(path), vad_filter=True)
             segments: list[TranscriptSegment] = []
             prev_end = 0.0
             speaker_idx = 0
@@ -135,10 +134,10 @@ class AudioTranscriptionService:
         import whisper
 
         model = whisper.load_model(self.settings.whisper_model)
-        with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=True) as tmp:
-            tmp.write(audio_bytes)
-            tmp.flush()
-            result = model.transcribe(tmp.name)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / f"recording.{ext}"
+            path.write_bytes(audio_bytes)
+            result = model.transcribe(str(path))
         segments = [
             TranscriptSegment(
                 turn_index=idx,

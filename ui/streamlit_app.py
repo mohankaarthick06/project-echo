@@ -141,7 +141,10 @@ with tab_meetings:
                     )
                     r.raise_for_status()
                     st.session_state["last_meeting"] = r.json()["data"]
-                    st.success("Audio transcribed, analyzed, and indexed into RAG!")
+                    if st.session_state["last_meeting"].get("stt_provider") == "local-metadata":
+                        st.warning("Recording metadata saved. Speech transcription was unavailable.")
+                    else:
+                        st.success("Audio transcribed, analyzed, and indexed into RAG!")
             except Exception as exc:
                 st.error(str(exc))
 
@@ -218,7 +221,11 @@ with tab_corpus:
                     files={"file": (up_file.name, up_file.getvalue())},
                 )
                 r.raise_for_status()
-                st.success(f"Indexed {up_file.name}: {r.json()['data']['ingestion']['chunk_count']} chunks")
+                ingestion = r.json()["data"]["ingestion"]
+                if ingestion["state"] == "failed":
+                    st.error(ingestion.get("error_message") or "Document indexing failed.")
+                else:
+                    st.success(f"Indexed {up_file.name}: {ingestion['chunk_count']} chunks")
         except Exception as exc:
             st.error(str(exc))
 

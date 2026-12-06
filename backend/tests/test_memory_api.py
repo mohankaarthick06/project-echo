@@ -43,3 +43,20 @@ def test_organization_isolation(client):
 def test_missing_organization_header(client):
     response = client.post("/api/v1/memory/extract", json=sample_request())
     assert response.status_code == 400
+
+
+def test_repeated_relationship_extraction_preserves_graph(client):
+    request = sample_request()
+    scope = {"organization_id": "org_graph_retry", "project_id": "project_001"}
+    request["organization_id"] = scope["organization_id"]
+    request["chunks"][0].update(scope)
+    headers = {"X-Organization-ID": scope["organization_id"]}
+    assert client.post("/api/v1/memory/extract", json=request, headers=headers).json()["memories_created"]
+    def extract():
+        result = client.post("/api/v1/relationships/extract", json=scope, headers=headers)
+        assert result.status_code == 200
+        return result.json()
+
+    first = extract()
+    assert first and extract() == first
+    assert client.get("/api/v1/graph/relationships", headers=headers).json() == first

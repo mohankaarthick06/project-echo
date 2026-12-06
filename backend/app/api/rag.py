@@ -20,11 +20,12 @@ from app.rag.conversation import (
     ConversationNotFoundError,
     InMemoryConversationStore,
 )
-from app.rag.embeddings import get_embedding_service
+from app.rag.embeddings import EmbeddingProvider, get_embedding_service
 from app.retrieval.hybrid import HybridRetriever
 from app.retrieval.keyword import BM25KeywordRetriever
 from app.retrieval.reranker import get_reranker
 from app.retrieval.semantic import (
+    LocalVectorRetriever,
     QdrantChunkRepository,
     QdrantSemanticRetriever,
     RetrievalBackendError,
@@ -47,19 +48,20 @@ class RAGServiceContainer:
         self,
         settings: Settings | None = None,
         qdrant_client: Any = None,
+        embedding_provider: EmbeddingProvider | None = None,
+        local_vector_store=None,
     ) -> None:
         self.settings = settings or get_settings()
         self.llm_service = get_llm_service(self.settings)
-        self.embedding_service = get_embedding_service(self.settings)
-        self.semantic_retriever = QdrantSemanticRetriever(
-            embedding_provider=self.embedding_service,
-            client=qdrant_client,
-            settings=self.settings,
-        )
-        self.chunk_repository = QdrantChunkRepository(
-            client=qdrant_client,
-            settings=self.settings,
-        )
+        self.embedding_service = embedding_provider or get_embedding_service(self.settings)
+        if local_vector_store is None:
+            self.semantic_retriever = QdrantSemanticRetriever(
+                embedding_provider=self.embedding_service, client=qdrant_client, settings=self.settings,
+            )
+            self.chunk_repository = QdrantChunkRepository(client=qdrant_client, settings=self.settings)
+        else:
+            self.semantic_retriever = LocalVectorRetriever(local_vector_store, self.embedding_service)
+            self.chunk_repository = self.semantic_retriever
         self.keyword_retriever = BM25KeywordRetriever(
             chunk_repository=self.chunk_repository
         )
@@ -98,7 +100,7 @@ async def get_rag_container(request: Request) -> RAGServiceContainer:
     summary="Execute grounded RAG query",
     description="Retrieve organization- and project-scoped context and generate a grounded answer with Adaption.",
 )
-async def query_rag(
+def query_rag(
     payload: RAGQueryRequest,
     container: RAGServiceContainer = Depends(get_rag_container),
 ) -> RAGQueryResponse:
@@ -185,9 +187,10 @@ async def rag_health(
     container: RAGServiceContainer = Depends(get_rag_container),
 ) -> RAGHealthResponse:
     """Report Adaption configuration, embedding/reranker settings, and Qdrant availability."""
-    qdrant_ok = container.semantic_retriever.is_available()
+    vector_ok = container.semantic_retriever.is_available()
+    local_vectors = isinstance(container.semantic_retriever, LocalVectorRetriever)
     adaption_ok = container.llm_service.is_configured
-    overall = "ok" if (qdrant_ok and adaption_ok) else "degraded"
+    overall = "ok" if (vector_ok and adaption_ok) else "degraded"
     return RAGHealthResponse(
         status=overall,
         llm_provider="adaption",
@@ -196,9 +199,11 @@ async def rag_health(
         embedding_model=container.settings.EMBEDDING_MODEL,
         embedding_dimension=container.settings.EMBEDDING_DIMENSION,
         reranker_model=container.settings.RERANKER_MODEL,
-        qdrant_available=qdrant_ok,
+        qdrant_available=vector_ok and not local_vectors,
         details={
             "qdrant_collection": container.settings.QDRANT_COLLECTION,
+            "vector_backend": "faiss" if local_vectors else "qdrant",
+            "vector_available": vector_ok,
             "hybrid_rrf": True,
         },
     )

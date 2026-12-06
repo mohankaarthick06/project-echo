@@ -8,7 +8,7 @@ AI-Powered Organizational Memory System integrating Knowledge Ingestion, Adaptio
 - **Mandatory LLM Provider**: **Adaption** (`ADAPTION_API_KEY`, `ADAPTION_MODEL`) via centralized `backend/app/llm/`
 - **Canonical Embeddings**: Hugging Face `sentence-transformers/all-MiniLM-L6-v2` (384-dim, normalized)
 - **Reranker**: `BAAI/bge-reranker-v2-m3`
-- **Existing Demo UI**: Streamlit (`ui/streamlit_app.py`) *(React + Tailwind frontend is not yet implemented on the member branches)*
+- **Web interfaces**: React and Tailwind (`frontend/`) and the Streamlit demo (`ui/streamlit_app.py`)
 
 ## Setup & Running
 
@@ -28,20 +28,35 @@ AI-Powered Organizational Memory System integrating Knowledge Ingestion, Adaptio
 
    Set `ADAPTION_API_KEY` and `ADAPTION_MODEL` (plus `DATABASE_URL`, `QDRANT_URL`, `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`, or `LOCAL_MODE=true` for local SQLite/Qdrant dev). Never commit `.env`.
 
-3. Start the integrated FastAPI server (from `backend/`):
+3. Start the integrated FastAPI server from the repository root so it loads the configured `.env`:
 
    ```powershell
-   cd backend
-   uvicorn app.main:app --reload
+   python -m uvicorn app.main:app --app-dir backend --reload
    ```
 
    Swagger UI: `http://localhost:8000/docs`
 
-4. Run the Streamlit demo UI (optional):
+4. Start the React interface in another terminal:
+
+   ```powershell
+   cd frontend
+   npm ci
+   npm run dev
+   ```
+
+   Open `http://localhost:5173`. For the optional Streamlit demo, run this from the repository root:
 
    ```powershell
    streamlit run ui/streamlit_app.py
    ```
+
+   For offline speech transcription on Windows, install the optional decoder in the backend environment:
+
+   ```powershell
+   python -m pip install faster-whisper "av==14.4.0"
+   ```
+
+   Set `STT_PROVIDER=faster_whisper` in `.env` and restart the API. The first recording downloads the configured Whisper model. Without a decoder, the local fallback records audio metadata.
 
 5. Run tests:
 

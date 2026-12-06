@@ -123,8 +123,12 @@ export default function Documents() {
 
   const handleReindex = async (docId) => {
     try {
-      await reindexDocument({ documentId: docId, organizationId, projectId });
-      toast.success("Document reindexed");
+      const result = await reindexDocument({ documentId: docId, organizationId, projectId });
+      if (result?.ingestion?.state === "failed") {
+        toast.error(result.ingestion.error_message || "Reindex failed");
+      } else {
+        toast.success("Document reindexed");
+      }
       await load();
     } catch (err) {
       toast.error(extractApiError(err, "Reindex failed"));

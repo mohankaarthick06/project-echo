@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import uuid
+from threading import Lock
 from typing import Any
 
 from app.config import get_settings
@@ -30,7 +32,8 @@ class GraphService:
         settings = get_settings()
         self._driver = None
         self._fallback_nodes: dict[str, dict[str, Any]] = {}
-        self._fallback_relationships: list[dict[str, Any]] = []
+        self._fallback_relationships: dict[str, dict[str, Any]] = {}
+        self._relationship_lock = Lock()
         if settings.neo4j_password and GraphDatabase:
             self._driver = GraphDatabase.driver(
                 settings.neo4j_uri,
@@ -82,8 +85,9 @@ class GraphService:
         evidence: str,
         organization_id: str,
     ) -> dict[str, Any]:
-        relationship_id = f"rel_{uuid.uuid4().hex[:12]}"
         relationship_type = relationship_type.upper().replace(" ", "_")
+        identity = json.dumps([organization_id, relationship_type, source_id, target_id])
+        relationship_id = f"rel_{uuid.uuid5(uuid.NAMESPACE_URL, identity).hex}"
         relationship = {
             "relationship_id": relationship_id,
             "relationship_type": relationship_type,
@@ -98,7 +102,8 @@ class GraphService:
             "organization_id": organization_id,
         }
         if not self._driver:
-            self._fallback_relationships.append(relationship)
+            with self._relationship_lock:
+                self._fallback_relationships[relationship_id] = relationship
             return relationship
 
         query = (
@@ -113,10 +118,11 @@ class GraphService:
 
     def list_relationships(self, organization_id: str) -> list[dict[str, Any]]:
         if not self._driver:
-            return [
-                item for item in self._fallback_relationships
-                if item["organization_id"] == organization_id
-            ]
+            with self._relationship_lock:
+                return [
+                    item for item in self._fallback_relationships.values()
+                    if item["organization_id"] == organization_id
+                ]
         query = (
             "MATCH (source)-[r]->(target) "
             "WHERE r.organization_id = $organization_id "

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.main import create_app
 from app.discovery.providers import AdaptionExplanation
 from app.discovery.schemas import HistoricalCandidate, Scope, SourceCitation
 from app.discovery.service import DiscoveryUnavailable
@@ -13,6 +15,29 @@ from app.llm.adaption_client import AdaptionClientWrapper, LLMConfigurationError
 from app.llm.service import LLMService as CentralizedLLMService
 from app.services.memory_extraction import MemoryExtractionService
 from app.schemas.memory import ChunkInput
+
+
+@pytest.mark.parametrize("backend", ["qdrant", "faiss"])
+def test_first_local_upload_and_semantic_search(tmp_path, make_pptx, backend):
+    settings = Settings(
+        _env_file=None, local_mode=True, local_data_dir=str(tmp_path),
+        database_url=f"sqlite:///{(tmp_path / 'echo.db').as_posix()}",
+        qdrant_url=":memory:", vector_backend=backend, embedding_backend="hash",
+    )
+    scope = {"organization_id": settings.default_org_id, "project_id": settings.default_project_id}
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/v1/documents/upload", data=scope,
+            files={"file": ("decision.pptx", make_pptx("Transaction pooling fixed database timeouts."))},
+        )
+        assert response.status_code == 201
+        document = response.json()["data"]
+        assert document["ingestion"]["state"] == "indexed"
+        rag = client.app.state.rag_container
+        assert rag.embedding_service is client.app.state.ingestion.embeddings
+        hits = rag.semantic_retriever.retrieve(query="database timeouts", **scope)
+        assert hits[0].document_id == document["id"]
+        assert rag.keyword_retriever.retrieve(query="timeouts", **scope)[0].document_id == document["id"]
 
 
 def test_unified_openapi_routes_registered_without_conflicts(client) -> None:
